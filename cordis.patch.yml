@@ -1,0 +1,12 @@
+- insert:
+    - id: feishu-bug-doctor
+      name: '@local/feishu-bug-doctor'
+      config:
+        dataDir: 'D:/dsh-default-workspace/feishu-bug-doctor'
+        concurrency: 5
+        selfCheckMaxRounds: 3
+        doctorLogDir: '.doctor-log'
+        timezone: 'Asia/Shanghai'
+        feishuMcpEndpoint: 'https://project.feishu.cn/mcp_server/v1'
+        tickIntervalMs: 60000
+        watchHeartbeatMs: 15000

@@ -1,0 +1,229 @@
+import { expect, test } from '@playwright/test';
+import { DEMO_ROUTES, gotoApp } from './helpers';
+
+test.describe('P3 / P3b / P4 · 缺陷工作台与验收抽屉', () => {
+  test('defaults to waiting acceptance, renders the run summary, group counts and unfixable section', async ({
+    page,
+  }) => {
+    await gotoApp(page, DEMO_ROUTES.board);
+    await expect(page.getByRole('heading', { name: '缺陷工作台', level: 1 })).toBeVisible();
+    await expect(page.getByTestId('run-summary')).toContainText('5 个已修复，3 个等你验收');
+    await expect(page.getByTestId('run-summary')).toContainText('fix/2026-12-23_id_712374811');
+    await expect(page.getByTestId('run-summary')).toContainText('仅本地');
+    await expect(page.getByTestId('group-tab-acceptance')).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByTestId('group-tab-pending')).toContainText('3');
+    await expect(page.getByTestId('group-tab-fixing')).toContainText('2');
+    await expect(page.getByTestId('group-tab-acceptance')).toContainText('3');
+    await expect(page.getByTestId('group-tab-accepted')).toContainText('2');
+    await expect(page.getByTestId('group-tab-unfixable')).toContainText('2');
+    await expect(page.getByTestId('group-tab-ignored')).toContainText('7');
+
+    const waiting = page.locator('[data-group="acceptance"]');
+    await expect(waiting).toHaveCount(3);
+    await expect(waiting.nth(0)).toHaveAttribute('data-bug-key', 'proj-panda:7897944646');
+    await expect(waiting.nth(1)).toHaveAttribute('data-bug-key', 'proj-panda:7897944788');
+    await expect(waiting.nth(2)).toHaveAttribute('data-bug-key', 'proj-panda:7897944812');
+    const unfixable = page.locator('[data-group="unfixable"]');
+    await expect(unfixable).toHaveCount(2);
+    await expect(page.getByText('无法复现', { exact: true })).toBeVisible();
+    await expect(page.getByText('无法验证', { exact: true })).toBeVisible();
+  });
+
+  test('search filters the active group and the log dialog opens the doctor log', async ({ page }) => {
+    await gotoApp(page, DEMO_ROUTES.board);
+    const search = page.getByRole('textbox', { name: '搜索标题或 bug id' });
+    await search.fill('Excel');
+    await expect(page.locator('[data-group="acceptance"]')).toHaveCount(1);
+    await expect(page.locator('[data-group="acceptance"]')).toContainText('导出 Excel 文件名乱码');
+    await search.fill('nothing-matches');
+    await expect(page.getByText('没有等待验收的 bug')).toBeVisible();
+    await search.fill('');
+    await expect(page.locator('[data-group="acceptance"]')).toHaveCount(3);
+
+    await page.getByTestId('open-run-log').click();
+    await expect(page.getByTestId('log-dialog')).toBeVisible();
+    await expect(page.getByTestId('doctor-log-json')).toContainText('"schemaVersion": 1');
+    await page.getByTestId('log-dialog').getByRole('button', { name: '关闭' }).click();
+    await expect(page.getByTestId('log-dialog')).toHaveCount(0);
+  });
+
+  test('acceptance radio + submit: accept keeps the drawer open and moves the bug to accepted', async ({ page }) => {
+    await gotoApp(page, DEMO_ROUTES.board);
+    await page.getByTestId('go-accept-7897944788').click();
+    await expect(page.getByTestId('bug-drawer')).toBeVisible();
+    const submit = page.getByTestId('accept-submit');
+    await expect(submit).toBeDisabled();
+    await page.locator('.fbd-accept-choice').filter({ hasText: '验收通过' }).click();
+    await expect(page.getByTestId('accept-radio-accepted')).toBeChecked();
+    await expect(submit).toBeEnabled();
+    await submit.click();
+    await expect(page.getByTestId('accept-result')).toBeVisible();
+    await expect(page.getByTestId('accept-result')).toContainText('验收通过');
+    await expect(page.getByTestId('accept-result')).toContainText('待验证');
+    await page.locator('.fbd-drawer-close').click();
+    await expect(page.getByTestId('bug-drawer')).toHaveCount(0);
+    await expect(page.getByTestId('run-summary')).toContainText('5 个已修复，2 个等你验收');
+    await expect(page.getByTestId('group-tab-accepted')).toContainText('3');
+    await expect(page.getByTestId('group-tab-acceptance')).toContainText('2');
+  });
+
+  test('reject requires feedback, starts a rework run and then abort moves the bug to interrupted', async ({
+    page,
+  }) => {
+    await gotoApp(page, DEMO_ROUTES.board);
+    await page.getByTestId('go-accept-7897944646').click();
+    await expect(page.getByTestId('accept-form')).toBeVisible();
+    await page.locator('.fbd-accept-choice').filter({ hasText: '验收不通过' }).click();
+    await expect(page.getByTestId('accept-radio-rejected')).toBeChecked();
+    const submit = page.getByTestId('accept-submit');
+    await expect(submit).toBeDisabled();
+    await page.getByTestId('accept-feedback').fill('A4 打印右侧仍被裁掉 8px');
+    await expect(submit).toBeEnabled();
+    await submit.click();
+    await expect(page.getByTestId('bug-drawer')).toHaveCount(0);
+    await expect(page.getByTestId('group-tab-fixing')).toHaveAttribute('aria-selected', 'true');
+    const reworkRow = page.locator('[data-bug-key="proj-panda:7897944646"][data-group="fixing"]');
+    await expect(reworkRow).toBeVisible();
+    await expect(reworkRow).toContainText('返工中');
+    await expect(reworkRow).toContainText('返工 ×3');
+    await expect(page.getByTestId('run-picker')).toContainText('手动');
+
+    await page.getByTestId('abort-7897944646').click();
+    await expect(page.getByTestId('confirm-dialog')).toBeVisible();
+    await expect(page.getByTestId('confirm-dialog')).toContainText('终止本次诊治');
+    await page.getByTestId('confirm-dialog-action').click();
+    await expect(page.getByTestId('confirm-dialog')).toHaveCount(0);
+    await expect(page.getByText('现在没有正在修复的 bug')).toBeVisible();
+    await page.getByTestId('group-tab-unfixable').click();
+    const interrupted = page.locator('[data-bug-key="proj-panda:7897944646"][data-group="unfixable"]');
+    await expect(interrupted).toBeVisible();
+    await expect(interrupted).toContainText('中断');
+    await expect(interrupted).toContainText('用户终止');
+  });
+
+  test('P3b pending pool: refresh, immediate single-bug fix, disappearance from the pool and abort', async ({
+    page,
+  }) => {
+    await page.goto(DEMO_ROUTES.pending, { waitUntil: 'domcontentloaded' });
+    await expect(page.getByTestId('bug-doctor-app')).toBeVisible();
+    await expect(page.getByTestId('pending-summary')).toContainText('3 个 bug 还没有开始修复');
+    await expect(page.getByTestId('group-tab-pending')).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByTestId('group-tab-pending')).toContainText('3');
+    await expect(page.locator('[data-group="pending"]')).toHaveCount(3);
+    await expect(page.getByRole('button', { name: /刷新待处理/ }).first()).toBeVisible();
+    await expect(page.getByText(/「立即诊治」只在待修复行出现/)).toBeVisible();
+
+    await page.getByTestId('start-fix-7897944705').click();
+    await expect(page.getByTestId('group-tab-fixing')).toHaveAttribute('aria-selected', 'true');
+    const fixingRow = page.locator('[data-bug-key="proj-panda:7897944705"][data-group="fixing"]');
+    await expect(fixingRow).toBeVisible();
+    await expect(fixingRow).toContainText('修复中');
+
+    await page.getByTestId('group-tab-pending').click();
+    await expect(page.locator('[data-group="pending"]')).toHaveCount(2);
+    await expect(page.locator('[data-bug-key="proj-panda:7897944705"]')).toHaveCount(0);
+    await expect(page.getByTestId('pending-summary')).toContainText('2 个 bug 还没有开始修复');
+
+    await page.getByTestId('group-tab-fixing').click();
+    await page.getByTestId('abort-7897944705').click();
+    await page.getByTestId('confirm-dialog-action').click();
+    await page.getByTestId('group-tab-unfixable').click();
+    const interrupted = page.locator('[data-bug-key="proj-panda:7897944705"][data-group="unfixable"]');
+    await expect(interrupted).toBeVisible();
+    await expect(interrupted).toContainText('中断');
+  });
+
+  test('unfixable: supplement form requires a note, then re-enters fixing with rework +1', async ({ page }) => {
+    await gotoApp(page, DEMO_ROUTES.board);
+    await page.getByTestId('supplement-7897944901').click();
+    await expect(page.getByTestId('supplement-form')).toBeVisible();
+    const submit = page.getByTestId('supplement-submit');
+    await expect(submit).toBeDisabled();
+    await page.getByTestId('supplement-note').fill('Chrome 1440 宽度、50 条/页时可稳定复现，附件第二张截图有步骤。');
+    await expect(submit).toBeEnabled();
+    await submit.click();
+    await expect(page.getByTestId('bug-drawer')).toHaveCount(0);
+    await expect(page.getByTestId('group-tab-fixing')).toHaveAttribute('aria-selected', 'true');
+    const row = page.locator('[data-bug-key="proj-panda:7897944901"][data-group="fixing"]');
+    await expect(row).toBeVisible();
+    await expect(row).toContainText('返工 ×1');
+  });
+
+  test('ignore moves a waiting bug to ignored; the switch un-ignores it again', async ({ page }) => {
+    await gotoApp(page, DEMO_ROUTES.board);
+    const row = page.locator('[data-bug-key="proj-panda:7897944788"]');
+    await row.getByRole('button', { name: '忽略' }).click();
+    await expect(page.getByTestId('group-tab-ignored')).toContainText('8');
+    await expect(page.locator('[data-bug-key="proj-panda:7897944788"]')).toHaveCount(0);
+    await page.getByTestId('group-tab-ignored').click();
+    const ignoredRow = page.locator('[data-bug-key="proj-panda:7897944788"][data-group="ignored"]');
+    await expect(ignoredRow).toBeVisible();
+    await expect(ignoredRow).toContainText('已忽略');
+    await ignoredRow.getByRole('switch').click();
+    await expect(page.getByTestId('group-tab-ignored')).toContainText('7');
+    await expect(page.locator('[data-bug-key="proj-panda:7897944788"]')).toHaveCount(0);
+  });
+
+  test('accepted bug with merged MR lets the user clean its worktree after confirmation', async ({ page }) => {
+    await gotoApp(page, DEMO_ROUTES.board);
+    await page.getByTestId('group-tab-accepted').click();
+    const row = page.locator('[data-bug-key="proj-panda:7897944701"][data-group="accepted"]');
+    await expect(row).toBeVisible();
+    await expect(row.getByTestId('cleanup-7897944701')).toBeVisible();
+    await row.getByTestId('cleanup-7897944701').click();
+    await expect(page.getByTestId('confirm-dialog')).toContainText('清理 worktree');
+    await page.getByTestId('confirm-dialog-action').click();
+    await expect(page.getByTestId('confirm-dialog')).toHaveCount(0);
+    await expect(row.getByTestId('cleanup-7897944701')).toHaveCount(0);
+    await expect(row).toContainText('已通过');
+  });
+
+  test('requirement and run pickers are liquid-glass selects with halo focus and glass option lists', async ({
+    page,
+  }) => {
+    await gotoApp(page, DEMO_ROUTES.board);
+    const picker = page.getByTestId('requirement-picker');
+    const select = page.getByRole('combobox', { name: '切换需求' });
+    await select.focus();
+    await expect
+      .poll(async () => await select.evaluate((el) => getComputedStyle(el).boxShadow))
+      .toContain('rgba(45, 92, 242');
+    await expect
+      .poll(async () => await select.evaluate((el) => getComputedStyle(el).borderColor))
+      .toBe('rgb(45, 92, 242)');
+    const focused = await select.evaluate((el) => {
+      const cs = getComputedStyle(el);
+      return {
+        outlineStyle: cs.outlineStyle,
+        boxShadow: cs.boxShadow,
+        borderColor: cs.borderColor,
+        glassHost: el.hasAttribute('data-glass-host'),
+        glassReady: el.hasAttribute('data-glass-ready'),
+      };
+    });
+    expect(focused.outlineStyle).toBe('none');
+    expect(focused.boxShadow).toContain('rgba(45, 92, 242');
+    expect(focused.borderColor).toBe('rgb(45, 92, 242)');
+    expect(focused.glassHost).toBe(true);
+    expect(focused.glassReady).toBe(true);
+    await expect(picker).toContainText('需求 #712374811');
+
+    await select.click();
+    const popup = page.locator('[data-glass-popup]').last();
+    await expect(popup).toBeVisible();
+    await expect(popup).toContainText('数据面板二期需求');
+    await expect(page.getByRole('option', { name: /需求 #712374811/ })).toBeVisible();
+    await page.keyboard.press('Escape');
+
+    const runSelect = page.getByRole('combobox', { name: '切换诊治轮次' });
+    const runPicker = page.getByTestId('run-picker');
+    await runSelect.hover();
+    await expect
+      .poll(async () => await runSelect.evaluate((el) => getComputedStyle(el).boxShadow))
+      .toContain('rgba(45, 92, 242, 0.14)');
+    await expect(runPicker).toBeVisible();
+    await runSelect.click();
+    await expect(page.locator('[data-glass-popup]').last()).toContainText('轮次');
+    await page.keyboard.press('Escape');
+  });
+});

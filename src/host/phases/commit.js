@@ -1,0 +1,71 @@
+/**
+ * Stage 3 — commit message validation and amend fallback (FR-632/633).
+ *
+ * Required subject: `fix(<scope>): <描述>[<requirementId>]` (requirement id >= 6 digits)
+ * Required trailer somewhere in the body: `Co-Authored-By: Claude Opus 4.7 <noreply@anthropic.com>`
+ *
+ * The runner only ever calls `git commit --amend` inside the bug worktree; the original message
+ * is preserved, and the requirement id / trailer are appended when missing.
+ */
+export const CO_AUTHOR_TRAILER = 'Co-Authored-By: Claude Opus 4.7 <noreply@anthropic.com>';
+export const COMMIT_SUBJECT_RE = /^fix\([^)]+\): .+\[\d{6,}\]$/;
+export const CO_AUTHOR_RE = /Co-Authored-By:\s*Claude Opus 4\.7\s*<noreply@anthropic\.com>/;
+
+/**
+ * @param {{subject?:string, body?:string, requirementId?:string}} input
+ * @returns {{ok:boolean, subjectOk:boolean, trailerOk:boolean, requirementIdOk:boolean, problems:string[]}}
+ */
+export function validateCommitMessage({ subject, body, requirementId } = {}) {
+  const s = String(subject ?? '').trim();
+  const b = String(body ?? '');
+  const subjectOk = COMMIT_SUBJECT_RE.test(s);
+  const trailerOk = CO_AUTHOR_RE.test(b);
+  const reqOk =
+    requirementId === undefined || requirementId === null || requirementId === ''
+      ? true
+      : s.endsWith(`[${requirementId}]`);
+  const problems = [];
+  if (!subjectOk) problems.push('提交标题不符合 fix(<scope>): <描述>[<需求id>] 格式');
+  else if (!reqOk) problems.push(`提交标题末尾不是需求 ID [${requirementId}]`);
+  if (!trailerOk) problems.push('提交信息缺少 Co-Authored-By 尾注');
+  return { ok: subjectOk && trailerOk && reqOk, subjectOk, trailerOk, requirementIdOk: reqOk, problems };
+}
+
+/**
+ * Build a compliant subject/body from a non-compliant one (used for `--amend` fallback).
+ * Original wording is kept; only the prefix / trailing requirement id / trailer are adjusted.
+ */
+export function normalizeCommitMessage({ subject, body, requirementId, bugId } = {}) {
+  let nextSubject = String(subject ?? '')
+    .trim()
+    .replace(/\s+/g, ' ');
+  if (!nextSubject) nextSubject = `fix(bug): 修复缺陷 #${bugId ?? ''}`.trim();
+  // Replace any trailing [digits] with the authoritative requirement id (or append it).
+  let base = nextSubject;
+  const trailing = /\[\d{6,}\]\s*$/.exec(base);
+  if (trailing) base = base.slice(0, trailing.index).trim();
+  if (!/^fix\([^)]+\):\s*.+/.test(base)) {
+    base = `fix(bug): ${base}`;
+  }
+  base = base.replace(/^fix\(([^)]+)\):\s*/, 'fix($1): ');
+  if (requirementId !== undefined && requirementId !== null && String(requirementId).trim()) {
+    nextSubject = `${base}[${String(requirementId).trim()}]`;
+  } else {
+    nextSubject = `${base}${trailing ? trailing[0] : ''}`;
+  }
+  let nextBody = String(body ?? '')
+    .replace(/\r\n/g, '\n')
+    .trim();
+  if (!CO_AUTHOR_RE.test(nextBody)) {
+    nextBody = nextBody ? `${nextBody}\n\n${CO_AUTHOR_TRAILER}` : CO_AUTHOR_TRAILER;
+  } else if (!nextBody.endsWith(CO_AUTHOR_TRAILER)) {
+    // Ensure the trailer is the final line (keep any earlier occurrence harmless).
+    nextBody = `${nextBody}\n\n${CO_AUTHOR_TRAILER}`;
+  }
+  return { subject: nextSubject, body: nextBody };
+}
+
+/** Convenience: validate after normalise (used by the runner after amend). */
+export function isCompliantCommit(info, requirementId) {
+  return validateCommitMessage({ subject: info?.subject, body: info?.body, requirementId });
+}

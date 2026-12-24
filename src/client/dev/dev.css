@@ -1,0 +1,17 @@
+/* Standalone preview only. The DSH host owns the page reset in production. */
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  overflow: hidden;
+  background: #edf3fc;
+}
+
+body[data-ds-dark-theme] {
+  background: #0a111f;
+}

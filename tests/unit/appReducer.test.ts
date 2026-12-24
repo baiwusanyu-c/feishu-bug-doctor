@@ -1,0 +1,173 @@
+import { describe, expect, it } from 'vitest';
+import {
+  activeRequirementId,
+  activeRunKey,
+  appReducer,
+  createInitialState,
+  findBugInState,
+  type AppState,
+} from '../../src/client/state/appReducer';
+import {
+  createDemoSnapshot,
+  DEMO_BUG_KEY,
+  DEMO_PROJECT_ID,
+  DEMO_REQ_ID,
+  DEMO_RUN_KEY,
+} from '../../src/client/lib/fixtures';
+import type { AppRoute } from '../../src/client/lib/route';
+import type { SnapshotFrame } from '../../src/client/types';
+
+const snapshot = createDemoSnapshot();
+const projectsRoute: AppRoute = { page: 'projects' };
+
+function stateWith(route: AppRoute = projectsRoute): AppState {
+  return createInitialState({ route, snapshot });
+}
+
+function frame(snap = snapshot, rev = snap.rev): SnapshotFrame {
+  return { type: 'snapshot', rev, at: snap.generatedAt, snapshot: { ...snap, rev } };
+}
+
+describe('appReducer', () => {
+  it('starts in loading state without an initial snapshot, then applies the first snapshot', () => {
+    const initial = createInitialState({ route: projectsRoute });
+    expect(initial.loading).toBe(true);
+    expect(initial.snapshot).toBeNull();
+    const next = appReducer(initial, { type: 'snapshot', frame: frame(snapshot, 1) });
+    expect(next.loading).toBe(false);
+    expect(next.snapshot?.rev).toBe(1);
+    expect(next.rev).toBe(1);
+    expect(next.streamError).toBeNull();
+  });
+
+  it('can open with an initial dialog (Storybook dialog stories) and defaults to no dialog', () => {
+    const dialog = { kind: 'add-project' as const, prefill: 'D:\\chapanda-project\\picked-project' };
+    const initial = createInitialState({ route: projectsRoute, snapshot, dialog });
+    expect(initial.dialog).toEqual(dialog);
+    expect(createInitialState({ route: projectsRoute, snapshot }).dialog).toBeNull();
+  });
+
+  it('ignores stale snapshots so a slow response cannot roll the UI back', () => {
+    const initial = stateWith();
+    const fresh = appReducer(initial, { type: 'snapshot', frame: frame(snapshot, 5) });
+    const old = appReducer(fresh, { type: 'snapshot', frame: frame(snapshot, 2) });
+    expect(old).toBe(fresh);
+  });
+
+  it('navigates to the board and defaults the group to acceptance', () => {
+    const initial = stateWith();
+    const next = appReducer(initial, {
+      type: 'navigate',
+      route: { page: 'project', projectId: DEMO_PROJECT_ID, tab: 'board' },
+    });
+    expect(next.route).toMatchObject({ page: 'project', tab: 'board' });
+    expect(next.group).toBe('acceptance');
+    expect(activeRequirementId(next, DEMO_PROJECT_ID)).toBe(DEMO_REQ_ID);
+    expect(activeRunKey(next, DEMO_REQ_ID)).toBe(DEMO_RUN_KEY);
+    expect(next.drawerBugKey).toBeNull();
+  });
+
+  it('honours deep-linked group, requirement, run and bug on first navigation', () => {
+    const initial = stateWith();
+    const next = appReducer(initial, {
+      type: 'navigate',
+      route: {
+        page: 'project',
+        projectId: DEMO_PROJECT_ID,
+        tab: 'board',
+        reqId: DEMO_REQ_ID,
+        runKey: DEMO_RUN_KEY,
+        group: 'pending',
+        bugKey: DEMO_BUG_KEY,
+      },
+    });
+    expect(next.group).toBe('pending');
+    expect(next.drawerBugKey).toBe(DEMO_BUG_KEY);
+    expect(next.selectedReqByProject[DEMO_PROJECT_ID]).toBe(DEMO_REQ_ID);
+    expect(next.selectedRunByReq[DEMO_REQ_ID]).toBe(DEMO_RUN_KEY);
+    expect(findBugInState(next.snapshot, DEMO_BUG_KEY)?.bugId).toBe('7897944646');
+  });
+
+  it('switching requirement resets group/drawer/search and selects the latest run', () => {
+    let state = stateWith();
+    state = appReducer(state, {
+      type: 'navigate',
+      route: {
+        page: 'project',
+        projectId: DEMO_PROJECT_ID,
+        tab: 'board',
+        reqId: DEMO_REQ_ID,
+        group: 'unfixable',
+        bugKey: DEMO_BUG_KEY,
+      },
+    });
+    state = appReducer(state, { type: 'set-search', search: '分页' });
+    state = appReducer(state, { type: 'select-requirement', projectId: DEMO_PROJECT_ID, reqId: 'req-712374900' });
+    expect(state.group).toBe('acceptance');
+    expect(state.drawerBugKey).toBeNull();
+    expect(state.search).toBe('');
+    expect(state.selectedReqByProject[DEMO_PROJECT_ID]).toBe('req-712374900');
+  });
+
+  it('select-run records an explicit run and closes the drawer', () => {
+    let state = stateWith();
+    state = appReducer(state, { type: 'open-bug', bugKey: DEMO_BUG_KEY });
+    const next = appReducer(state, { type: 'select-run', reqId: DEMO_REQ_ID, runKey: '712374811@2026-12-22#manual-1' });
+    expect(next.selectedRunByReq[DEMO_REQ_ID]).toBe('712374811@2026-12-22#manual-1');
+    expect(next.drawerBugKey).toBeNull();
+  });
+
+  it('closes the drawer and cleans route query when a bug disappears from the new snapshot', () => {
+    let state = stateWith();
+    state = appReducer(state, {
+      type: 'navigate',
+      route: { page: 'project', projectId: DEMO_PROJECT_ID, tab: 'board', bugKey: DEMO_BUG_KEY },
+    });
+    const nextSnapshot = createDemoSnapshot();
+    nextSnapshot.bugs = nextSnapshot.bugs.filter((bug) => bug.bugKey !== DEMO_BUG_KEY);
+    nextSnapshot.rev = 7;
+    const next = appReducer(state, { type: 'snapshot', frame: frame(nextSnapshot, 7) });
+    expect(next.drawerBugKey).toBeNull();
+  });
+
+  it('drops a stale run selection when its run no longer exists', () => {
+    let state = stateWith();
+    state = appReducer(state, { type: 'select-run', reqId: DEMO_REQ_ID, runKey: 'gone' });
+    const next = appReducer(state, { type: 'snapshot', frame: frame(createDemoSnapshot(), 1) });
+    expect(next.selectedRunByReq[DEMO_REQ_ID]).toBeUndefined();
+  });
+
+  it('tracks pending refresh, busy keys, dialogs and stream errors with identity on no-ops', () => {
+    let state = stateWith();
+    state = appReducer(state, { type: 'pending-status', reqId: DEMO_REQ_ID, status: 'loading' });
+    expect(state.pendingRefresh[DEMO_REQ_ID]?.status).toBe('loading');
+    expect(appReducer(state, { type: 'pending-status', reqId: DEMO_REQ_ID, status: 'loading' })).toBe(state);
+    state = appReducer(state, { type: 'set-busy', key: 'fix:a', busy: true });
+    expect(state.busy['fix:a']).toBe(true);
+    expect(appReducer(state, { type: 'set-busy', key: 'fix:a', busy: true })).toBe(state);
+    state = appReducer(state, {
+      type: 'open-dialog',
+      dialog: {
+        kind: 'confirm',
+        title: 'x',
+        description: 'y',
+        confirmLabel: 'ok',
+        action: { type: 'abortFix', bugKey: DEMO_BUG_KEY },
+      },
+    });
+    expect(state.dialog?.kind).toBe('confirm');
+    expect(appReducer(state, { type: 'close-dialog' }).dialog).toBeNull();
+    expect(appReducer(state, { type: 'stream-error', message: 'offline' }).streamError).toBe('offline');
+    expect(appReducer(state, { type: 'stream-ready' }).streamError).toBeNull();
+  });
+
+  it('falls back to the first project requirement when the selected one is removed', () => {
+    let state = stateWith();
+    state = appReducer(state, { type: 'select-requirement', projectId: DEMO_PROJECT_ID, reqId: 'req-712374900' });
+    const nextSnapshot = createDemoSnapshot();
+    nextSnapshot.requirements = nextSnapshot.requirements.filter((req) => req.id !== 'req-712374900');
+    nextSnapshot.rev = 9;
+    const next = appReducer(state, { type: 'snapshot', frame: frame(nextSnapshot, 9) });
+    expect(activeRequirementId(next, DEMO_PROJECT_ID)).toBe(DEMO_REQ_ID);
+  });
+});

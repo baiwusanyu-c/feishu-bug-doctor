@@ -1,0 +1,331 @@
+// @vitest-environment node
+import { describe, expect, it } from 'vitest';
+import path from 'node:path';
+import { GitOps, GitError } from '../../src/host/git.js';
+import { validateCommitMessage, normalizeCommitMessage, CO_AUTHOR_TRAILER } from '../../src/host/phases/commit.js';
+import { BugDoctorError } from '../../src/host/errors.js';
+import { makeTempDir } from './helpers.js';
+
+/** Build a fake execFileImpl from ordered route rules. */
+function createExec(routes) {
+  const calls = [];
+  const exec = async (file, args, options) => {
+    calls.push({ file, args, options });
+    const key = args.join(' ');
+    for (const route of routes) {
+      const matched =
+        typeof route.match === 'function'
+          ? route.match({ file, args, key })
+          : route.match instanceof RegExp
+            ? route.match.test(key)
+            : key.includes(route.match);
+      if (!matched) continue;
+      if (route.fail) {
+        const error = new Error(route.stderr || 'command failed');
+        error.code = route.code ?? 1;
+        error.stdout = route.stdout ?? '';
+        error.stderr = route.stderr ?? 'command failed';
+        throw error;
+      }
+      return { stdout: route.stdout ?? '', stderr: route.stderr ?? '' };
+    }
+    const error = new Error(`unexpected exec: ${file} ${key}`);
+    error.stderr = error.message;
+    error.code = 127;
+    throw error;
+  };
+  return { exec, calls };
+}
+
+describe('commit message validation & amend fallback', () => {
+  const trailer = CO_AUTHOR_TRAILER;
+  it('accepts a compliant subject + trailer', () => {
+    const result = validateCommitMessage({
+      subject: 'fix(report): 修复表格分页错位[712374811]',
+      body: `修复说明\n\n${trailer}`,
+      requirementId: '712374811',
+    });
+    expect(result.ok).toBe(true);
+    expect(result).toMatchObject({ subjectOk: true, trailerOk: true, requirementIdOk: true, problems: [] });
+  });
+
+  it('rejects missing requirement id, wrong scope format, missing trailer, and wrong requirement id', () => {
+    expect(
+      validateCommitMessage({
+        subject: 'fix(report): 修复分页[712374811]',
+        body: 'no trailer',
+        requirementId: '712374811',
+      }).ok,
+    ).toBe(false);
+    expect(
+      validateCommitMessage({ subject: 'fix(report): 修复分页', body: trailer, requirementId: '712374811' }).ok,
+    ).toBe(false);
+    expect(validateCommitMessage({ subject: 'feat(report): x[712374811]', body: trailer }).ok).toBe(false);
+    expect(
+      validateCommitMessage({ subject: 'fix(report): 修复[700000000]', body: trailer, requirementId: '712374811' }).ok,
+    ).toBe(false);
+    expect(validateCommitMessage({ subject: 'fix: x[712374811]', body: trailer }).ok).toBe(false);
+    const wrongReq = validateCommitMessage({
+      subject: 'fix(ui): 修复[700000000]',
+      body: trailer,
+      requirementId: '712374811',
+    });
+    expect(wrongReq.ok).toBe(false);
+    expect(wrongReq.problems.join(' ')).toContain('712374811');
+  });
+
+  it('normalizeCommitMessage fixes the subject and appends the trailer / requirement id', () => {
+    const fixed = normalizeCommitMessage({
+      subject: '修复了一些问题',
+      body: '随手备注',
+      requirementId: '712374811',
+      bugId: '8001',
+    });
+    expect(fixed.subject).toBe('fix(bug): 修复了一些问题[712374811]');
+    expect(fixed.body.endsWith(trailer)).toBe(true);
+    expect(validateCommitMessage({ ...fixed, requirementId: '712374811' }).ok).toBe(true);
+
+    const replaced = normalizeCommitMessage({
+      subject: 'fix(ui): 修复表格[700000000]',
+      body: `说明\n\n${trailer}`,
+      requirementId: '712374811',
+    });
+    expect(replaced.subject).toBe('fix(ui): 修复表格[712374811]');
+    // trailer was already present; it stays the final line exactly once
+    expect(replaced.body.endsWith(trailer)).toBe(true);
+    expect(replaced.body.split(trailer).length - 1).toBe(1);
+
+    const empty = normalizeCommitMessage({ subject: '', body: '', requirementId: '712374811', bugId: '8001' });
+    expect(empty.subject).toBe('fix(bug): 修复缺陷 #8001[712374811]');
+    expect(validateCommitMessage({ ...empty, requirementId: '712374811' }).ok).toBe(true);
+  });
+});
+
+describe('GitOps probe', () => {
+  it('parses toplevel, remote URL, default branch, branches, and routes the platform', async () => {
+    const repoDir = await makeTempDir('fbd-git-');
+    const { exec, calls } = createExec([
+      { match: 'rev-parse --show-toplevel', stdout: `${repoDir}\n` },
+      {
+        match: 'remote get-url origin',
+        stdout: 'https://codeup.aliyun.com/6489c0a1d2963c5649be4bc5/bigdata/Frontend/demo-app.git\n',
+      },
+      { match: 'ls-remote --heads origin', stdout: 'abc\trefs/heads/main\ndef\trefs/heads/feature/x\n' },
+      { match: 'symbolic-ref --quiet --short refs/remotes/origin/HEAD', stdout: 'origin/main\n' },
+    ]);
+    const git = new GitOps({ execFileImpl: exec });
+    const probe = await git.probe(repoDir);
+    expect(probe).toMatchObject({
+      path: path.resolve(repoDir),
+      toplevel: path.resolve(repoDir),
+      title: path.basename(repoDir),
+      defaultBranch: 'main',
+      remoteHost: 'codeup.aliyun.com',
+      platform: 'yunxiao',
+      orgId: '6489c0a1d2963c5649be4bc5',
+      repo: 'bigdata/Frontend/demo-app',
+    });
+    expect(probe.branches).toEqual(['main', 'feature/x']);
+    expect(calls.some((c) => c.args.includes('ls-remote'))).toBe(true);
+  });
+
+  it('non-git directory -> not_git_repo; missing path -> invalid_path', async () => {
+    const repoDir = await makeTempDir('fbd-git-');
+    const { exec } = createExec([
+      { match: 'rev-parse --is-inside-work-tree', fail: true, stderr: 'not a git repository' },
+    ]);
+    const git = new GitOps({ execFileImpl: exec });
+    await expect(git.probe(repoDir)).rejects.toMatchObject({ code: 'not_git_repo' });
+    await expect(git.probe(path.join(repoDir, 'nope'))).rejects.toMatchObject({ code: 'invalid_path' });
+  });
+
+  it('lsRemoteHeads / remoteBranchExists / defaultBranch fallback via ls-remote --symref', async () => {
+    const repoDir = await makeTempDir('fbd-git-');
+    const { exec } = createExec([
+      { match: 'ls-remote --heads origin refs/heads/feature/x', stdout: 'abc\trefs/heads/feature/x\n' },
+      { match: 'ls-remote --heads origin refs/heads/missing', stdout: '' },
+      { match: 'symbolic-ref --quiet --short refs/remotes/origin/HEAD', fail: true },
+      { match: 'ls-remote --symref origin HEAD', stdout: 'ref: refs/heads/develop\tHEAD\nabc\tHEAD\n' },
+    ]);
+    const git = new GitOps({ execFileImpl: exec });
+    expect(await git.remoteBranchExists(repoDir, 'feature/x')).toBe(true);
+    expect(await git.remoteBranchExists(repoDir, 'missing')).toBe(false);
+    expect(await git.defaultBranchOf(repoDir)).toBe('develop');
+  });
+});
+
+describe('GitOps worktrees (fake exec, never shells out)', () => {
+  it('ensureWorktree creates fix/bug-<id> from origin/<developmentBranch> via array args', async () => {
+    const base = await makeTempDir('fbd-git-');
+    const repoDir = path.join(base, 'demo-app');
+    const root = path.join(base, '.fbd-worktrees');
+    const wt = path.join(root, 'demo-app', 'wt-bug-8001');
+    const { exec, calls } = createExec([
+      { match: 'worktree prune', stdout: '' },
+      { match: 'show-ref --verify --quiet refs/heads/fix/bug-8001', fail: true },
+      { match: 'ls-remote --heads origin refs/heads/fix/bug-8001', stdout: '' },
+      { match: 'fetch origin feature/x', stdout: '' },
+      { match: 'show-ref --verify --quiet refs/remotes/origin/feature/x', stdout: '' },
+      {
+        match: (m) =>
+          m.key.includes('worktree add') && m.key.includes('fix/bug-8001') && m.key.includes('origin/feature/x'),
+        stdout: '',
+      },
+    ]);
+    const git = new GitOps({ execFileImpl: exec, worktreesRoot: root });
+    const project = { path: repoDir, title: 'demo-app', defaultBranch: 'main' };
+    const requirement = { developmentBranch: 'feature/x', workItemId: '712374811' };
+    const result = await git.ensureWorktree({ project, bug: { bugId: '8001' }, requirement });
+    expect(result).toMatchObject({ worktree: wt, branch: 'fix/bug-8001', reused: false, baseBranch: 'feature/x' });
+    const addCall = calls.find((c) => c.args.includes('worktree') && c.args.includes('add'));
+    expect(addCall.args).toEqual(['-C', repoDir, 'worktree', 'add', wt, '-b', 'fix/bug-8001', 'origin/feature/x']);
+    expect(addCall.file).toBe('git');
+    // never a shell string: every arg is a distinct array element
+    expect(addCall.args.every((a) => typeof a === 'string')).toBe(true);
+  });
+
+  it('ensureWorktree reuses an existing worktree (no add call)', async () => {
+    const base = await makeTempDir('fbd-git-');
+    const repoDir = path.join(base, 'demo-app');
+    const root = path.join(base, '.fbd-worktrees');
+    const wt = path.join(root, 'demo-app', 'wt-bug-8001');
+    const fs = await import('node:fs/promises');
+    await fs.mkdir(wt, { recursive: true });
+    const { exec, calls } = createExec([
+      { match: (m) => m.key.includes(wt) && m.key.includes('rev-parse --show-toplevel'), stdout: `${wt}\n` },
+      { match: (m) => m.key.includes(wt) && m.key.includes('rev-parse --abbrev-ref HEAD'), stdout: 'fix/bug-8001\n' },
+    ]);
+    const git = new GitOps({ execFileImpl: exec, worktreesRoot: root });
+    const result = await git.ensureWorktree({
+      project: { path: repoDir, title: 'demo-app' },
+      bug: { bugId: '8001', worktree: wt },
+      requirement: { developmentBranch: 'feature/x' },
+    });
+    expect(result).toMatchObject({ worktree: wt, branch: 'fix/bug-8001', reused: true });
+    expect(calls.some((c) => c.args.includes('add'))).toBe(false);
+  });
+
+  it('write guards: amendCommit/merge refuse cwd outside the plugin worktrees root', async () => {
+    const base = await makeTempDir('fbd-git-');
+    const repoDir = path.join(base, 'demo-app');
+    const root = path.join(base, '.fbd-worktrees');
+    const { exec, calls } = createExec([]);
+    const git = new GitOps({ execFileImpl: exec, worktreesRoot: root });
+    const project = { path: repoDir, title: 'demo-app' };
+    await expect(git.amendCommit({ worktree: repoDir, project, subject: 'x', body: 'y' })).rejects.toBeInstanceOf(
+      BugDoctorError,
+    );
+    await expect(git.amendCommit({ worktree: repoDir, project, subject: 'x', body: 'y' })).rejects.toMatchObject({
+      code: 'unsafe_cwd',
+    });
+    await expect(
+      git.mergeIntoAcceptance({
+        project,
+        acceptance: { worktree: path.join(base, 'escaped-acc') },
+        bugBranch: 'fix/bug-1',
+        bugId: '1',
+        requirementId: '712374811',
+      }),
+    ).rejects.toMatchObject({ code: 'unsafe_cwd' });
+    expect(calls).toHaveLength(0);
+    // a proper worktree path is accepted
+    const goodWt = path.join(root, 'demo-app', 'wt-bug-1');
+    expect(git.assertWorktreeCwd(goodWt, project)).toBe(path.resolve(goodWt));
+  });
+
+  it('mergeIntoAcceptance runs --no-ff and aborts on conflict', async () => {
+    const base = await makeTempDir('fbd-git-');
+    const root = path.join(base, '.fbd-worktrees');
+    const project = { path: path.join(base, 'demo-app'), title: 'demo-app' };
+    const acceptance = {
+      worktree: path.join(root, 'demo-app', 'acc-2026-12-23_id_712374811'),
+      branch: 'fix/2026-12-23_id_712374811',
+    };
+    const { exec, calls } = createExec([
+      { match: 'merge --no-ff fix/bug-8001', fail: true, stderr: 'CONFLICT (content): Merge conflict in src/a.ts' },
+      { match: 'merge --abort', stdout: '' },
+    ]);
+    const git = new GitOps({ execFileImpl: exec, worktreesRoot: root });
+    const result = await git.mergeIntoAcceptance({
+      project,
+      acceptance,
+      bugBranch: 'fix/bug-8001',
+      bugId: '8001',
+      requirementId: '712374811',
+    });
+    expect(result.merged).toBe(false);
+    expect(result.conflict).toBe(true);
+    expect(result.message).toContain('CONFLICT');
+    const mergeCall = calls.find((c) => c.args.includes('--no-ff'));
+    expect(mergeCall.args).toEqual([
+      '-C',
+      acceptance.worktree,
+      'merge',
+      '--no-ff',
+      'fix/bug-8001',
+      '-m',
+      'merge(acceptance): 合入 fix/bug-8001[712374811]',
+      '-m',
+      'Co-Authored-By: Claude Opus 4.7 <noreply@anthropic.com>',
+    ]);
+    expect(calls.some((c) => c.args.includes('--abort'))).toBe(true);
+  });
+
+  it('cleanupWorktree removes (fallback --force) and prunes; amend commit runs only in worktree', async () => {
+    const base = await makeTempDir('fbd-git-');
+    const root = path.join(base, '.fbd-worktrees');
+    const project = { path: path.join(base, 'demo-app'), title: 'demo-app' };
+    const wt = path.join(root, 'demo-app', 'wt-bug-8001');
+    const fs = await import('node:fs/promises');
+    await fs.mkdir(wt, { recursive: true });
+    const { exec, calls } = createExec([
+      { match: 'worktree remove', stdout: '' },
+      { match: 'worktree prune', stdout: '' },
+      { match: (m) => m.key.includes('commit --amend'), stdout: '' },
+      {
+        match: 'log -1 --format=%H%x1f%s%x1f%B',
+        stdout: 'hash1\x1ffix(ui): 修复[712374811]\x1fbody\nCo-Authored-By: Claude Opus 4.7 <noreply@anthropic.com>\n',
+      },
+    ]);
+    const git = new GitOps({ execFileImpl: exec, worktreesRoot: root });
+    const cleaned = await git.cleanupWorktree({ project, worktree: wt });
+    expect(cleaned.ok).toBe(true);
+    expect(calls.some((c) => c.args.includes('remove'))).toBe(true);
+    expect(calls.some((c) => c.args.includes('prune'))).toBe(true);
+
+    const info = await git.commitInfo(wt);
+    expect(info).toEqual({
+      hash: 'hash1',
+      subject: 'fix(ui): 修复[712374811]',
+      body: 'body\nCo-Authored-By: Claude Opus 4.7 <noreply@anthropic.com>',
+    });
+    const amended = await git.amendCommit({ worktree: wt, project, subject: 'fix(ui): 修复[712374811]', body: 'body' });
+    expect(amended.hash).toBe('hash1');
+    const amendCall = calls.find((c) => c.args.includes('--amend'));
+    expect(amendCall.args).toEqual(['-C', wt, 'commit', '--amend', '-m', 'fix(ui): 修复[712374811]', '-m', 'body']);
+  });
+
+  it('default worktrees root is <project parent>/.fbd-worktrees/<project title>/wt-bug-<id>', () => {
+    const base = path.join('D:', 'work', 'demo-app');
+    const git = new GitOps({ execFileImpl: async () => ({ stdout: '', stderr: '' }) });
+    const project = { path: base, title: 'demo-app' };
+    expect(git.worktreePath(project, '8001')).toBe(
+      path.join('D:', 'work', '.fbd-worktrees', 'demo-app', 'wt-bug-8001'),
+    );
+    expect(git.acceptanceWorktreePath(project, '2026-12-23', '712374811')).toBe(
+      path.join('D:', 'work', '.fbd-worktrees', 'demo-app', 'acc-2026-12-23_id_712374811'),
+    );
+  });
+
+  it('GitError carries args/stderr for failures', async () => {
+    const repoDir = await makeTempDir('fbd-git-');
+    const { exec } = createExec([
+      { match: 'ls-remote --heads origin', fail: true, stderr: 'fatal: could not read Username' },
+    ]);
+    const git = new GitOps({ execFileImpl: exec });
+    const err = await git.lsRemoteHeads(repoDir).catch((e) => e);
+    expect(err).toBeInstanceOf(GitError);
+    expect(err.stderr).toContain('could not read Username');
+    expect(err.code).toBe('git_failed');
+  });
+});

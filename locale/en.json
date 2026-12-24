@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Bug doctor",
+    "description": "Overnight triage and next-morning acceptance for Feishu Project defects. Open Bug doctor from the sidebar, associate a local Git project with a Feishu requirement, then let the scheduler pull pending defects, create worktrees and drive DSH fix sessions, self-checks, commits and MR/PRs. Acceptance runs are kept local; the acceptance drawer uses native radio choices plus one submit action to accept, reject and rework. Credentials stay on this machine; the pnpm dev preview uses seeded demo data only for design and interaction review."
+  },
+  "panel": "Bug doctor"
+}

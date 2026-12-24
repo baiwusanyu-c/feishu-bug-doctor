@@ -1,0 +1,18 @@
+/*
+ * feishu-bug-doctor client styles.
+ *
+ * Tailwind v4 is imported WITHOUT its global preflight: a DSH plugin shares the host document,
+ * so global resets would restyle the rest of the app. The kit's utilities (GlassButton, GlassTabs,
+ * GlassInput, GlassSelect, Switch, GlassDialog, GlassToaster) are scoped by their own classes and
+ * a small scoped preflight lives in overrides.css.
+ */
+@layer theme, base, components, utilities;
+@import 'tailwindcss/theme.css' layer(theme);
+@import 'tailwindcss/utilities.css' layer(utilities);
+
+/* DSH marks dark mode on <body data-ds-dark-theme>; the artboards use [data-appearance]. */
+@custom-variant dark (&:where(body[data-ds-dark-theme], body[data-ds-dark-theme] *, [data-appearance="dark"], [data-appearance="dark"] *));
+
+@import './artideck-tokens.css';
+@import './artideck-app.css';
+@import './overrides.css';

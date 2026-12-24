@@ -1,0 +1,29 @@
+# dependencies / build output
+node_modules/
+dist/
+storybook-static/
+playwright-report/
+test-results/
+coverage/
+.vite/
+*.tsbuildinfo
+
+# local runtime data and design state (Artideck junction)
+.artideck/
+.doctor-log/
+.fbd-worktrees/
+*.local
+
+# editor / OS
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/extensions.json
+
+# task intermediates
+*.log
+*.tmp
+.artideck
+TODO.md
+docs

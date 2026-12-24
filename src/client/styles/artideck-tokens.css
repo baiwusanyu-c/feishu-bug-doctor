@@ -1,0 +1,178 @@
+/* feishu-bug-doctor — DSH host alias tokens + Liquid Glass surface tokens (v1.2).
+   Names follow the DSH client theme (--dsw-alias-*); the new --fbd-glass-* tokens
+   are the artboard's static approximation of bilalgursen/liquid-glass materials.
+   The real implementation uses the library (React 19 + Tailwind v4), not this CSS. */
+
+/* Scoped to the plugin: DSH is a shared page. We must never overwrite the host's global
+   --dsw-alias-* tokens just because the plugin needs the board's exact palette. */
+.fbd-root,
+.fbd-scope,
+[data-appearance="light"] .fbd-root,
+[data-appearance="light"] .fbd-scope {
+  --dsw-alias-bg-base: #edf3fc;
+  --dsw-alias-bg-layer-1: #ffffff;
+  --dsw-alias-bg-layer-2: #eaf2fb;
+  --dsw-alias-bg-overlay: #f9fcff;
+  --dsw-alias-border-l1: #d8e3f2;
+  --dsw-alias-border-l2: #bccede;
+  --dsw-alias-brand-primary: #2d5cf2;
+  --dsw-alias-label-primary: #0f1b2d;
+  --dsw-alias-label-secondary: #41526b;
+  --dsw-alias-label-caption: #64748d;
+  --dsw-alias-state-error-primary: #b42318;
+  --dsw-alias-state-idle-primary: #8d9bb0;
+  --dsw-alias-state-success-primary: #079455;
+  --dsw-alias-state-warn-primary: #b54708;
+  --dsw-specific-sidebar-fill: #e9f0fb;
+
+  --fbd-success-bg: #ebfbf2;
+  --fbd-success-border: #a7e5c4;
+  --fbd-warn-bg: #fff7e6;
+  --fbd-warn-border: #f1d28f;
+  --fbd-error-bg: #fef0ee;
+  --fbd-error-border: #f5c1ba;
+  --fbd-info-bg: #edf3ff;
+  --fbd-info-border: #b9ceff;
+  --fbd-neutral-bg: #eef4fb;
+  --fbd-neutral-border: #dde7f4;
+  --fbd-brand-bg: #e9efff;
+  --fbd-brand-border: #bfcfff;
+  --fbd-fg-success: #067647;
+  --fbd-fg-warn: #a84300;
+  --fbd-fg-error: #b42318;
+  --fbd-fg-info: #3049c7;
+  --fbd-fg-neutral: #475569;
+  --fbd-code-bg: #edf4fd;
+  --fbd-code-fg: #20365a;
+  --fbd-scrim: rgba(13, 29, 54, 0.38);
+  --fbd-shadow: 0 18px 46px rgba(33, 62, 118, 0.10), 0 1px 2px rgba(16, 24, 40, 0.04), inset 0 1px 0 rgba(255, 255, 255, 0.8);
+  --fbd-shadow-pop: 0 32px 72px rgba(20, 42, 90, 0.25);
+  --fbd-focus-ring: 0 0 0 3px rgba(45, 92, 242, 0.24);
+  --fbd-switch-off: #c7d5e7;
+  --fbd-btn-primary-bg: #2d5cf2;
+  --fbd-btn-primary-bg-hover: #2148cf;
+  --fbd-btn-primary-fg: #ffffff;
+  --fbd-btn-primary-grad: linear-gradient(180deg, #79a0ff 0%, #2d5cf2 48%, #254cd8 100%);
+  --fbd-timeline-line: #d8e3f2;
+  --fbd-mono: "Cascadia Code", "JetBrains Mono", Consolas, "Courier New", monospace;
+
+  /* ---- Liquid Glass approximation ---- */
+  --fbd-ambient-1: rgba(88, 134, 255, 0.44);
+  --fbd-ambient-2: rgba(50, 200, 216, 0.27);
+  --fbd-ambient-3: rgba(190, 150, 255, 0.31);
+  --fbd-glass-panel: rgba(255, 255, 255, 0.58);
+  --fbd-glass-panel-strong: rgba(255, 255, 255, 0.78);
+  --fbd-glass-border: rgba(255, 255, 255, 0.78);
+  --fbd-glass-edge: rgba(123, 156, 204, 0.28);
+  --fbd-glass-hi: rgba(255, 255, 255, 0.94);
+  --fbd-glass-btn: rgba(255, 255, 255, 0.42);
+  --fbd-glass-btn-hover: rgba(255, 255, 255, 0.66);
+  --fbd-glass-btn-border: rgba(255, 255, 255, 0.7);
+  --fbd-glass-btn-shadow: 0 8px 24px rgba(29, 60, 126, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.84), inset 0 -5px 10px rgba(255, 255, 255, 0.18);
+  --fbd-glass-inset: inset 0 1px 0 rgba(255, 255, 255, 0.85);
+  --fbd-glass-drawer: rgba(248, 252, 255, 0.86);
+  --fbd-glass-input: rgba(255, 255, 255, 0.52);
+  --fbd-glass-switch-thumb: #ffffff;
+
+  /* Homepage masthead and page header (v2 redesign). */
+  --fbd-home-surface:
+    radial-gradient(520px 250px at 91% -38%, rgba(112, 162, 255, 0.34), transparent 72%),
+    linear-gradient(132deg, rgba(255, 255, 255, 0.95) 0%, rgba(246, 250, 255, 0.8) 56%, rgba(228, 241, 255, 0.68) 100%);
+  --fbd-home-border: rgba(255, 255, 255, 0.9);
+  --fbd-home-shadow: 0 22px 54px rgba(30, 57, 112, 0.1), inset 0 1px 0 rgba(255, 255, 255, 0.97);
+  --fbd-home-halo: rgba(255, 255, 255, 0.44);
+  --fbd-home-divider: rgba(104, 134, 180, 0.2);
+  --fbd-crumb-bg: rgba(255, 255, 255, 0.6);
+  --fbd-crumb-border: rgba(255, 255, 255, 0.96);
+  --fbd-crumb-shadow: 0 6px 18px rgba(29, 60, 126, 0.09), inset 0 1px 0 rgba(255, 255, 255, 0.96);
+  --fbd-crumb-hover-bg: rgba(255, 255, 255, 0.97);
+  --fbd-crumb-hover-shadow: 0 10px 24px rgba(45, 92, 242, 0.16), inset 0 1px 0 #ffffff;
+  --fbd-awaiting-bg: rgba(255, 247, 230, 0.82);
+}
+
+body[data-ds-dark-theme] .fbd-root,
+body[data-ds-dark-theme] .fbd-scope,
+.fbd-root[data-appearance="dark"],
+.fbd-scope[data-appearance="dark"],
+[data-appearance="dark"] .fbd-root,
+[data-appearance="dark"] .fbd-scope {
+  --dsw-alias-bg-base: #0a111f;
+  --dsw-alias-bg-layer-1: #121c2e;
+  --dsw-alias-bg-layer-2: #18263c;
+  --dsw-alias-bg-overlay: #162136;
+  --dsw-alias-border-l1: #243650;
+  --dsw-alias-border-l2: #384e6b;
+  --dsw-alias-brand-primary: #86a8ff;
+  --dsw-alias-label-primary: #eef5ff;
+  --dsw-alias-label-secondary: #b7c7db;
+  --dsw-alias-label-caption: #8a9bb3;
+  --dsw-alias-state-error-primary: #fda29b;
+  --dsw-alias-state-idle-primary: #66758b;
+  --dsw-alias-state-success-primary: #75e0a7;
+  --dsw-alias-state-warn-primary: #fec84b;
+  --dsw-specific-sidebar-fill: #0c1628;
+
+  --fbd-success-bg: rgba(18, 183, 106, 0.14);
+  --fbd-success-border: rgba(18, 183, 106, 0.3);
+  --fbd-warn-bg: rgba(247, 144, 9, 0.14);
+  --fbd-warn-border: rgba(247, 144, 9, 0.3);
+  --fbd-error-bg: rgba(240, 68, 56, 0.14);
+  --fbd-error-border: rgba(240, 68, 56, 0.32);
+  --fbd-info-bg: rgba(68, 113, 255, 0.16);
+  --fbd-info-border: rgba(68, 113, 255, 0.36);
+  --fbd-neutral-bg: rgba(148, 163, 184, 0.13);
+  --fbd-neutral-border: rgba(148, 163, 184, 0.2);
+  --fbd-brand-bg: rgba(77, 107, 254, 0.18);
+  --fbd-brand-border: rgba(77, 107, 254, 0.38);
+  --fbd-fg-success: #75e0a7;
+  --fbd-fg-warn: #fec84b;
+  --fbd-fg-error: #fda29b;
+  --fbd-fg-info: #b2ccff;
+  --fbd-fg-neutral: #9fb0c8;
+  --fbd-code-bg: rgba(120, 151, 210, 0.16);
+  --fbd-code-fg: #cbdaf2;
+  --fbd-scrim: rgba(0, 0, 0, 0.55);
+  --fbd-shadow: 0 20px 50px rgba(0, 0, 0, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  --fbd-shadow-pop: 0 20px 48px rgba(0, 0, 0, 0.55);
+  --fbd-focus-ring: 0 0 0 3px rgba(123, 150, 255, 0.28);
+  --fbd-switch-off: #3d526d;
+  --fbd-btn-primary-bg: #3f63f3;
+  --fbd-btn-primary-bg-hover: #5476ff;
+  --fbd-btn-primary-fg: #ffffff;
+  --fbd-btn-primary-grad: linear-gradient(180deg, #7a99ff 0%, #3458ea 55%, #2b48c5 100%);
+  --fbd-timeline-line: #243650;
+  --fbd-mono: "Cascadia Code", "JetBrains Mono", Consolas, "Courier New", monospace;
+
+  /* ---- Liquid Glass approximation ---- */
+  --fbd-ambient-1: rgba(46, 86, 225, 0.45);
+  --fbd-ambient-2: rgba(15, 160, 170, 0.28);
+  --fbd-ambient-3: rgba(100, 63, 200, 0.36);
+  --fbd-glass-panel: rgba(19, 32, 53, 0.62);
+  --fbd-glass-panel-strong: rgba(24, 38, 62, 0.84);
+  --fbd-glass-border: rgba(255, 255, 255, 0.12);
+  --fbd-glass-edge: rgba(111, 149, 207, 0.22);
+  --fbd-glass-hi: rgba(255, 255, 255, 0.2);
+  --fbd-glass-btn: rgba(255, 255, 255, 0.08);
+  --fbd-glass-btn-hover: rgba(255, 255, 255, 0.15);
+  --fbd-glass-btn-border: rgba(255, 255, 255, 0.18);
+  --fbd-glass-btn-shadow: 0 10px 26px rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.18), inset 0 -5px 10px rgba(255, 255, 255, 0.04);
+  --fbd-glass-inset: inset 0 1px 0 rgba(255, 255, 255, 0.16);
+  --fbd-glass-drawer: rgba(13, 24, 41, 0.88);
+  --fbd-glass-input: rgba(255, 255, 255, 0.05);
+  --fbd-glass-switch-thumb: #f4f8ff;
+
+  /* Homepage masthead and page header (v2 redesign). */
+  --fbd-home-surface:
+    radial-gradient(520px 250px at 91% -38%, rgba(73, 116, 238, 0.33), transparent 72%),
+    linear-gradient(132deg, rgba(29, 48, 76, 0.96) 0%, rgba(21, 36, 59, 0.86) 56%, rgba(21, 40, 67, 0.74) 100%);
+  --fbd-home-border: rgba(157, 187, 236, 0.22);
+  --fbd-home-shadow: 0 24px 58px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  --fbd-home-halo: rgba(108, 146, 255, 0.17);
+  --fbd-home-divider: rgba(151, 179, 225, 0.18);
+  --fbd-crumb-bg: rgba(27, 45, 72, 0.76);
+  --fbd-crumb-border: rgba(149, 178, 230, 0.26);
+  --fbd-crumb-shadow: 0 7px 20px rgba(0, 0, 0, 0.23), inset 0 1px 0 rgba(255, 255, 255, 0.1);
+  --fbd-crumb-hover-bg: rgba(37, 61, 98, 0.94);
+  --fbd-crumb-hover-shadow: 0 10px 26px rgba(0, 0, 0, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.16);
+  --fbd-awaiting-bg: rgba(95, 65, 17, 0.32);
+}

@@ -1,0 +1,1518 @@
+/**
+ * Run orchestration: gate → pull/matrix → concurrency queue → per-bug worktree + fix session
+ * → self-check → commit validation/amend → push + MR/PR → log write → local acceptance merge
+ * → run finalized → Feishu summary notification.
+ *
+ * All dependencies are injected (git / trellis / fixSession / review / notify / getFeishu) so
+ * unit tests can replace every subprocess and network call. Mutations go through the registry
+ * (serialized, persisted, snapshot watchers notified).
+ */
+import path from 'node:path';
+import { BugDoctorError, NOT_CONFIGURED_MESSAGES } from './errors.js';
+import { runGate } from './phases/gate.js';
+import { evaluateDefects, planRunFromEntries, bugFromDefect } from './phases/pull.js';
+import { validateCommitMessage, normalizeCommitMessage } from './phases/commit.js';
+import { mergeAcceptance } from './phases/merge-accept.js';
+import { buildFixPrompt } from './prompts.js';
+import { buildLogDoc, joinNotes } from './docbuilder.js';
+import { makePhase } from './util/phase.js';
+import { formatLocalDate } from './util/rrule-lite.js';
+import { retryAsync } from './util/lock.js';
+import { normalizeReasonCode, labelForReasonCode } from './decide.js';
+
+function abortError() {
+  const error = new Error('The operation was aborted');
+  error.name = 'AbortError';
+  return error;
+}
+
+function isAbort(error) {
+  return error?.name === 'AbortError' || error?.code === 'ABORT_ERR';
+}
+
+/** Locate a bug in registry state (run bugs first, then pending pools). */
+export function findBugInState(state, bugKey) {
+  const bug = state.bugs.find((b) => b.bugKey === bugKey);
+  if (bug) return { bug, pending: false };
+  for (const pool of Object.values(state.pendingPool ?? {})) {
+    const pendingBug = (pool ?? []).find((b) => b.bugKey === bugKey);
+    if (pendingBug) return { bug: pendingBug, pending: true };
+  }
+  return null;
+}
+
+function hasBugInState(state, bugKey) {
+  return Boolean(findBugInState(state, bugKey));
+}
+
+export class Runner {
+  /**
+   * @param {object} deps
+   * @param {import('./registry.js').Registry} deps.registry
+   * @param {import('./logstore.js').LogStore} deps.logstore
+   * @param {object} deps.config
+   * @param {() => Date} [deps.now]
+   * @param {() => Promise<object|null>} [deps.getFeishu]
+   * @param {object} deps.git
+   * @param {object} deps.trellis
+   * @param {{launch:Function,cancel?:Function}} deps.fixSession
+   * @param {{create:Function,checkMerged?:Function}} [deps.review]
+   * @param {(payload:object)=>Promise<{ok?:boolean,message?:string}|void>} [deps.notify]
+   */
+  constructor({
+    registry,
+    logstore,
+    config,
+    now = () => new Date(),
+    getFeishu = async () => null,
+    git,
+    trellis,
+    fixSession,
+    review = null,
+    notify = null,
+    logger = null,
+  }) {
+    this.registry = registry;
+    this.logstore = logstore;
+    this.config = config;
+    this.now = now;
+    this.getFeishu = getFeishu;
+    this.git = git;
+    this.trellis = trellis;
+    this.fixSession = fixSession;
+    this.review = review;
+    this.notify = notify;
+    this.logger = logger;
+    /** @type {Map<string, {runKey:string, controller:AbortController, startedAt:number}>} */
+    this.active = new Map();
+    /** @type {Map<string, Promise<void>>} */
+    this.runsInFlight = new Map();
+    this.cancelled = new Set();
+  }
+
+  /* ----------------------------------------------------------------------- helpers */
+
+  _tz() {
+    return this.config.timezone || 'Asia/Shanghai';
+  }
+
+  _now() {
+    const value = this.now();
+    return value instanceof Date ? value : new Date(value);
+  }
+
+  _nowIso() {
+    return this._now().toISOString();
+  }
+
+  _settings() {
+    return this.registry.state.settings ?? {};
+  }
+
+  _logDirName() {
+    return this._settings().doctorLogDir || this.config.doctorLogDir || '.doctor-log';
+  }
+
+  _getReq(reqId) {
+    return this.registry.state.requirements.find((r) => r.id === reqId) ?? null;
+  }
+
+  _getProject(projectId) {
+    return this.registry.state.projects.find((p) => p.id === projectId) ?? null;
+  }
+
+  _runByKey(runKey) {
+    return this.registry.state.runs.find((r) => r.runKey === runKey) ?? null;
+  }
+
+  _findBug(bugKey) {
+    return findBugInState(this.registry.state, bugKey);
+  }
+
+  isInFlight(bugKey) {
+    return this.active.has(bugKey);
+  }
+
+  _phaseInput(title, detail, tone, at = this._now()) {
+    return {
+      id: `phase-${at.getTime().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+      at,
+      timeZone: this._tz(),
+      title,
+      detail,
+      tone,
+    };
+  }
+
+  _appendPhase(bug, title, detail = null, tone = 'neutral', extra = {}) {
+    const phase = makePhase(this._phaseInput(title, detail, tone, this._now()));
+    bug.phases = [...(bug.phases ?? []), { ...phase, ...extra }];
+    return phase;
+  }
+
+  /** Serialized patch of one bug; returns a structured clone of the patched bug (or null). */
+  async _patchBug(bugKey, mutator) {
+    return this.registry.mutate((state) => {
+      const found = findBugInState(state, bugKey);
+      if (!found) return null;
+      mutator(found.bug, state);
+      found.bug.updatedAt = this._nowIso();
+      return structuredClone(found.bug);
+    });
+  }
+
+  async _appendRunNote(runKey, text) {
+    if (!text) return;
+    try {
+      await this.registry.mutate((state) => {
+        const run = state.runs.find((r) => r.runKey === runKey);
+        if (run) run.note = joinNotes(run.note, text);
+      });
+    } catch {
+      /* best effort */
+    }
+  }
+
+  async _writeBugLog(bug, req, project, run, now = this._now()) {
+    const date = run?.date ?? formatLocalDate(now, this._tz());
+    const doc = buildLogDoc({ bug, requirement: req, project, run, now });
+    return this.logstore.write(project.path, date, req.workItemId, bug.bugId, doc, { logDirName: this._logDirName() });
+  }
+
+  /* ---------------------------------------------------------------- scheduling entry */
+
+  /**
+   * Start one automatic run for a trigger occurrence. Idempotent on `runKey`
+   * (`<workItemId>@<local date>`). Returns immediately; use `waitForIdle()` in tests.
+   */
+  async startAutoRun({ reqId, triggerId = null, occurrenceAt = null, date: dateOverride = null } = {}) {
+    const state = this.registry.state;
+    const req = state.requirements.find((r) => r.id === reqId);
+    if (!req) return null;
+    const project = state.projects.find((p) => p.id === req.projectId);
+    if (!project) return null;
+    const at = occurrenceAt ? new Date(occurrenceAt) : this._now();
+    const date = dateOverride || formatLocalDate(at, this._tz());
+    const runKey = `${req.workItemId}@${date}`;
+    const existing = state.runs.find((r) => r.runKey === runKey);
+    if (existing) return structuredClone(existing);
+    if (this.runsInFlight.has(runKey)) return structuredClone(existing);
+    let created = null;
+    await this.registry.mutate((draft) => {
+      if (draft.runs.some((r) => r.runKey === runKey)) return;
+      const run = this._buildRunRecord({ req, project, runKey, date, trigger: 'auto', totalFetched: 0 });
+      draft.runs.unshift(run);
+      created = run;
+    });
+    if (!created) {
+      const raced = this.registry.state.runs.find((r) => r.runKey === runKey);
+      return raced ? structuredClone(raced) : null;
+    }
+    this._trackRun(runKey, this._executeAutoRun(runKey, { reqId, triggerId, occurrenceAt: at.toISOString() }));
+    return structuredClone(created);
+  }
+
+  _buildRunRecord({ req, project, runKey, date, trigger, totalFetched = 0 }) {
+    const nowIso = this._nowIso();
+    return {
+      runKey,
+      projectId: req.projectId,
+      requirementId: req.id,
+      requirementTitle: req.title,
+      date,
+      startedAt: nowIso,
+      finishedAt: null,
+      durationMs: 0,
+      trigger,
+      status: 'running',
+      counts: { fixed: 0, awaitingAcceptance: 0, notCompleted: 0, skipped: 0, accepted: 0, totalFetched },
+      developmentBranch: req.developmentBranch || project.defaultBranch || 'main',
+      acceptanceBranch: null,
+      mergeSkipped: [],
+      gateError: null,
+      logDir: this.logstore.runLogDir(date, req.workItemId, this._logDirName()),
+      logPath: null,
+      note: null,
+      pulledCount: totalFetched,
+      skippedCount: 0,
+    };
+  }
+
+  _trackRun(runKey, promise) {
+    const tracked = Promise.resolve(promise)
+      .catch(async (error) => {
+        try {
+          await this._failRun(runKey, error instanceof Error ? error.message : String(error));
+        } catch {
+          /* never surface an unhandled rejection from background work */
+        }
+      })
+      .finally(() => {
+        this.runsInFlight.delete(runKey);
+      });
+    this.runsInFlight.set(runKey, tracked);
+    return tracked;
+  }
+
+  async waitForIdle() {
+    for (let guard = 0; guard < 1000; guard += 1) {
+      const pending = [...this.runsInFlight.values()];
+      if (!pending.length) return;
+      await Promise.allSettled(pending);
+    }
+  }
+
+  /* ------------------------------------------------------------------- auto pipeline */
+
+  async _executeAutoRun(runKey, { reqId }) {
+    const req = this._getReq(reqId);
+    if (!req) throw new BugDoctorError('not_found', `需求 ${reqId} 不存在`);
+    const project = this._getProject(req.projectId);
+    if (!project) throw new BugDoctorError('not_found', '项目不存在');
+    const gate = await runGate({ trellis: this.trellis, project });
+    const logsMap = await this.logstore.findLatestForRequirement(project.path, req.workItemId, {
+      logDirName: this._logDirName(),
+    });
+    let entries = [];
+    let queryError = null;
+    try {
+      entries = await this._collectAutoEntries({ req, project, logsMap });
+    } catch (error) {
+      queryError = error;
+    }
+    if (!gate.ok) {
+      await this._handleGateFailure(runKey, req, project, gate.gateError, entries, queryError);
+      return;
+    }
+    if (queryError) throw queryError;
+    const plan = await this._applyAutoPlan(runKey, req, project, entries);
+    await this._processPlan(runKey, req, project, plan);
+    await this._mergeAndFinalize(runKey, req, project);
+  }
+
+  async _collectAutoEntries({ req, project, logsMap }) {
+    if (!this.getFeishu) throw new BugDoctorError('not_configured', NOT_CONFIGURED_MESSAGES.feishuMcpToken);
+    const feishu = await this.getFeishu();
+    if (!feishu) throw new BugDoctorError('not_configured', NOT_CONFIGURED_MESSAGES.feishuMcpToken);
+    const pendingStatus = project.statusMapping?.pending || '待处理';
+    let defects;
+    try {
+      defects = await feishu.queryPendingDefects({
+        projectKey: req.projectKey,
+        requirementWorkItemId: req.workItemId,
+        pendingStatus,
+      });
+    } catch (error) {
+      throw error instanceof BugDoctorError
+        ? error
+        : new BugDoctorError('feishu_query_failed', error instanceof Error ? error.message : String(error));
+    }
+    if (!Array.isArray(defects)) defects = [];
+    const seen = new Set(defects.map((d) => String(d.bugId)));
+    // Historical logs: re-check Feishu status so non-pending/awaiting/rejected bugs are seen.
+    const historical = [...(logsMap ?? new Map()).keys()].filter((id) => !seen.has(String(id))).slice(0, 15);
+    for (const bugId of historical) {
+      try {
+        if (typeof feishu.fetchDefect !== 'function') break;
+        const defect = await feishu.fetchDefect({ bugId, requirement: req });
+        if (defect?.status) {
+          defects.push({
+            bugId: String(bugId),
+            title: defect.title || `缺陷 ${bugId}`,
+            url: defect.url || '',
+            priority: defect.priority ?? null,
+            status: defect.status,
+          });
+        }
+      } catch {
+        /* unable to re-check this historical bug; skip it for this run */
+      }
+    }
+    const state = this.registry.state;
+    const existingBugs = [...state.bugs, ...Object.values(state.pendingPool ?? {}).flat()];
+    return evaluateDefects({
+      defects,
+      existingBugs,
+      logsByBug: logsMap,
+      pendingStatus,
+      projectId: project.id,
+      requirementId: req.id,
+      now: this._now(),
+      timeZone: this._tz(),
+    });
+  }
+
+  /** Persist the auto-run plan (queued bugs, skipped bug records, counts) and return the plan. */
+  async _applyAutoPlan(runKey, req, project, evaluated) {
+    const entries = evaluated?.entries ?? [];
+    const plan = planRunFromEntries(entries);
+    const planMeta = new Map();
+    for (const item of plan) {
+      planMeta.set(item.bugKey, { mode: item.mode, feedback: item.feedback ?? null, note: item.note ?? null });
+    }
+    const skippedCount = entries.length - plan.length;
+    const at = this._now();
+    const nowIso = at.toISOString();
+    await this.registry.mutate((state) => {
+      const run = state.runs.find((r) => r.runKey === runKey);
+      if (run) {
+        run.pulledCount = entries.length;
+        run.skippedCount = skippedCount;
+        run.counts.totalFetched = entries.length;
+        run.counts.skipped = skippedCount;
+        run.logPath = run.logDir;
+      }
+      const removeFromPools = (bugKey) => {
+        for (const key of Object.keys(state.pendingPool ?? {})) {
+          const pool = state.pendingPool[key];
+          if (Array.isArray(pool) && pool.some((b) => b.bugKey === bugKey)) {
+            state.pendingPool[key] = pool.filter((b) => b.bugKey !== bugKey);
+          }
+        }
+      };
+      const upsertBug = (bug) => {
+        const index = state.bugs.findIndex((b) => b.bugKey === bug.bugKey);
+        if (index >= 0) state.bugs[index] = bug;
+        else state.bugs.push(bug);
+      };
+      for (const entry of entries) {
+        const decision = entry.decision;
+        if (entry.autoUnignored && entry.existing) {
+          const live = state.bugs.find((b) => b.bugKey === entry.bugKey);
+          if (live) {
+            live.ignored = false;
+            live.ignoredAtFeishuState = null;
+            live.updatedAt = nowIso;
+            live.phases = [
+              ...(live.phases ?? []),
+              makePhase({
+                ...this._phaseInput(
+                  '飞书状态变化 · 自动解除忽略',
+                  '拉单发现缺陷状态与忽略时不同，重新纳入诊治范围',
+                  'ok',
+                  at,
+                ),
+              }),
+            ];
+          }
+        }
+        if (decision.action === 'skip') {
+          if (!entry.existing) {
+            const skipped = bugFromDefect(entry.defect, { project, requirement: req, now: at, timeZone: this._tz() });
+            skipped.status = 'skipped_by_matrix';
+            skipped.matrixRule = decision.rule;
+            skipped.reasonCode = 'other';
+            skipped.reason = decision.reason;
+            skipped.statusDetail = decision.reason;
+            skipped.runKey = runKey;
+            skipped.feishuState = {
+              from: entry.defect.status,
+              to: entry.defect.status,
+              transitionedAt: null,
+              failed: false,
+              message: null,
+              attempts: 0,
+            };
+            skipped.phases = [
+              makePhase({
+                ...this._phaseInput(`拉单 · 命中跳过矩阵 #${decision.rule}`, decision.reason, 'neutral', at),
+              }),
+            ];
+            skipped.updatedAt = nowIso;
+            upsertBug(skipped);
+            removeFromPools(skipped.bugKey);
+          }
+          continue;
+        }
+        // first-fix / rework => queue it
+        let bug;
+        if (entry.existing) {
+          bug = structuredClone(entry.existing);
+        } else {
+          bug = bugFromDefect(entry.defect, { project, requirement: req, now: at, timeZone: this._tz() });
+        }
+        bug.title = entry.defect.title || bug.title;
+        bug.url = entry.defect.url || bug.url;
+        bug.priority = entry.defect.priority ?? bug.priority ?? null;
+        bug.requirementTitle = req.title;
+        bug.status = 'queued';
+        bug.runKey = runKey;
+        bug.developmentBranch = req.developmentBranch;
+        bug.matrixRule = decision.rule;
+        bug.reasonCode = null;
+        bug.reason = null;
+        bug.mergeSkipped = false;
+        bug.branchMergedIntoAcceptance = false;
+        bug.acceptanceBranch = null;
+        bug.startedAt = nowIso;
+        bug.elapsedLabel = '排队中';
+        bug.statusDetail = `排队中 · 矩阵 #${decision.rule}`;
+        const prevLogRework = Number(entry.log?.rework_count ?? 0);
+        bug.reworkCount = Math.max(Number(bug.reworkCount ?? 0), prevLogRework);
+        if (decision.rule === 6) {
+          if (decision.note) bug.supplementNote = decision.note;
+          if (Number(bug.reworkCount ?? 0) <= prevLogRework) bug.reworkCount = prevLogRework + 1;
+        }
+        if (decision.rule === 5 && decision.feedback) bug.acceptanceFeedback = decision.feedback;
+        const detail =
+          decision.rule === 5
+            ? `验收不通过 → 带反馈返工${decision.feedback ? `：「${String(decision.feedback).slice(0, 80)}」` : ''}`
+            : decision.rule === 6
+              ? `补充说明 → 返工${decision.note ? `：「${String(decision.note).slice(0, 80)}」` : ''}`
+              : decision.reason;
+        bug.phases = [
+          ...(bug.phases ?? []),
+          makePhase({ ...this._phaseInput(`拉单 · 命中矩阵 #${decision.rule}`, detail, 'now', at) }),
+        ];
+        bug.updatedAt = nowIso;
+        removeFromPools(bug.bugKey);
+        upsertBug(bug);
+      }
+    });
+    // Enrich the returned plan with the decision's mode/feedback/note (the persisted bug may
+    // not distinguish rule 5 feedback from a supplement note).
+    return plan.map((item) => ({ ...item, ...(planMeta.get(item.bugKey) ?? {}) }));
+  }
+
+  async _processPlan(runKey, req, project, plan) {
+    const queue = [...plan];
+    const concurrency = Math.max(1, Math.min(20, Number(this._settings().concurrency ?? this.config.concurrency ?? 5)));
+    const workerCount = Math.min(concurrency, Math.max(1, queue.length));
+    const worker = async () => {
+      while (queue.length) {
+        const item = queue.shift();
+        if (!item) break;
+        const current = this._findBug(item.bugKey);
+        if (!current) continue;
+        if (current.bug.status === 'interrupted') continue;
+        if (current.bug.status !== 'queued' && current.bug.status !== 'fixing') continue;
+        await this._processBug({ runKey, req, project, item });
+      }
+    };
+    await Promise.all(Array.from({ length: workerCount }, () => worker()));
+  }
+
+  async _mergeAndFinalize(runKey, req, project) {
+    const run = this._runByKey(runKey);
+    if (!run) return;
+    const completed = this.registry.state.bugs
+      .filter((b) => b.runKey === runKey && b.status === 'completed')
+      .map((b) => structuredClone(b));
+    let merge;
+    try {
+      merge = await mergeAcceptance({
+        git: this.git,
+        project,
+        requirement: req,
+        date: run.date,
+        bugs: completed,
+        runKey,
+      });
+    } catch (error) {
+      merge = {
+        acceptanceBranch: null,
+        mergeSkipped: completed.map((b) => b.bugId),
+        warnings: [`验收分支合并异常：${error instanceof Error ? error.message : String(error)}`],
+        merged: [],
+      };
+    }
+    await this._finalizeRun(runKey, { merge });
+  }
+
+  async _finalizeRun(runKey, { merge = null, gateFailed = false, extraNotes = [] } = {}) {
+    const at = this._now();
+    const nowIso = at.toISOString();
+    await this.registry.mutate((state) => {
+      const run = state.runs.find((r) => r.runKey === runKey);
+      if (!run) return;
+      const bugs = state.bugs.filter((b) => b.runKey === runKey);
+      if (merge) {
+        run.acceptanceBranch = merge.acceptanceBranch ?? null;
+        run.mergeSkipped = [...(merge.mergeSkipped ?? [])];
+        for (const bug of bugs) {
+          if (bug.status !== 'completed') continue;
+          bug.acceptanceBranch = run.acceptanceBranch;
+          bug.branchMergedIntoAcceptance = Array.isArray(merge.merged) ? merge.merged.includes(bug.bugId) : false;
+          bug.mergeSkipped = run.mergeSkipped.includes(bug.bugId);
+          bug.updatedAt = nowIso;
+        }
+        for (const warning of merge.warnings ?? []) run.note = joinNotes(run.note, warning);
+      }
+      for (const note of extraNotes) run.note = joinNotes(run.note, note);
+      run.counts.fixed = bugs.filter((b) => b.status === 'completed').length;
+      run.counts.awaitingAcceptance = bugs.filter((b) => b.status === 'completed' && b.acceptanceStatus == null).length;
+      run.counts.notCompleted = bugs.filter((b) => b.status === 'not_completed' || b.status === 'interrupted').length;
+      run.counts.accepted = bugs.filter((b) => b.acceptanceStatus === 'accepted').length;
+      run.finishedAt = nowIso;
+      run.durationMs = Math.max(0, at.getTime() - (Date.parse(run.startedAt) || at.getTime()));
+      run.logPath = run.logDir;
+      if (gateFailed || run.gateError) run.status = 'gate_failed';
+      else if (run.counts.fixed > 0) run.status = 'ready_for_acceptance';
+      else if (run.counts.notCompleted > 0) run.status = 'failed';
+      else run.status = 'completed';
+    });
+    await this._notifyRun(runKey);
+  }
+
+  /* -------------------------------------------------------------------- gate failure */
+
+  async _handleGateFailure(runKey, req, project, gateError, entries = [], queryError = null) {
+    const at = this._now();
+    const nowIso = at.toISOString();
+    const pendingStatus = project.statusMapping?.pending || '待处理';
+    const skippedCount = entries.filter((e) => e.decision.action === 'skip').length;
+    const notCompletedBugs = [];
+    await this.registry.mutate((state) => {
+      const run = state.runs.find((r) => r.runKey === runKey);
+      if (run) {
+        run.gateError = { ...gateError, logPath: run.logDir };
+        run.pulledCount = entries.length;
+        run.skippedCount = skippedCount;
+        run.counts.totalFetched = entries.length;
+        run.counts.skipped = skippedCount;
+        run.note = joinNotes(run.note, queryError ? `门禁失败且拉单失败：${queryError.message}` : null);
+      }
+      const removeFromPools = (bugKey) => {
+        for (const key of Object.keys(state.pendingPool ?? {})) {
+          const pool = state.pendingPool[key];
+          if (Array.isArray(pool) && pool.some((b) => b.bugKey === bugKey)) {
+            state.pendingPool[key] = pool.filter((b) => b.bugKey !== bugKey);
+          }
+        }
+      };
+      for (const entry of entries) {
+        if (entry.decision.action === 'skip') {
+          if (!entry.existing) {
+            const skipped = bugFromDefect(entry.defect, { project, requirement: req, now: at, timeZone: this._tz() });
+            skipped.status = 'skipped_by_matrix';
+            skipped.matrixRule = entry.decision.rule;
+            skipped.reasonCode = 'other';
+            skipped.reason = entry.decision.reason;
+            skipped.statusDetail = entry.decision.reason;
+            skipped.runKey = runKey;
+            skipped.updatedAt = nowIso;
+            const idx = state.bugs.findIndex((b) => b.bugKey === skipped.bugKey);
+            if (idx >= 0) state.bugs[idx] = skipped;
+            else state.bugs.push(skipped);
+            removeFromPools(skipped.bugKey);
+          }
+          continue;
+        }
+        let bug;
+        if (entry.existing) bug = structuredClone(entry.existing);
+        else bug = bugFromDefect(entry.defect, { project, requirement: req, now: at, timeZone: this._tz() });
+        bug.title = entry.defect.title || bug.title;
+        bug.url = entry.defect.url || bug.url;
+        bug.priority = entry.defect.priority ?? bug.priority ?? null;
+        bug.status = 'not_completed';
+        bug.runKey = runKey;
+        bug.developmentBranch = req.developmentBranch;
+        bug.acceptanceStatus = null;
+        bug.acceptanceFeedback = null;
+        bug.reasonCode = 'trellis_missing';
+        bug.reason = gateError.message;
+        bug.statusDetail = 'Trellis 门禁未通过';
+        bug.matrixRule = entry.decision.rule;
+        bug.supplementNote = bug.supplementNote ?? (pendingStatus ? null : null);
+        bug.reworkCount = Math.max(Number(bug.reworkCount ?? 0), Number(entry.log?.rework_count ?? 0));
+        bug.updatedAt = nowIso;
+        bug.startedAt = bug.startedAt ?? nowIso;
+        bug.phases = [
+          ...(bug.phases ?? []),
+          makePhase({ ...this._phaseInput('门禁拦截 · 未进入修复', gateError.message, 'bad', at) }),
+        ];
+        const idx = state.bugs.findIndex((b) => b.bugKey === bug.bugKey);
+        if (idx >= 0) state.bugs[idx] = bug;
+        else state.bugs.push(bug);
+        removeFromPools(bug.bugKey);
+        notCompletedBugs.push(structuredClone(bug));
+      }
+    });
+    for (const bug of notCompletedBugs) {
+      try {
+        await this._writeBugLog(bug, req, project, this._runByKey(runKey), at);
+      } catch {
+        /* log failure must not mask the gate failure */
+      }
+    }
+    await this._finalizeRun(runKey, { gateFailed: true });
+  }
+
+  async _failRun(runKey, message) {
+    const at = this._now();
+    const nowIso = at.toISOString();
+    const interrupted = [];
+    await this.registry.mutate((state) => {
+      const run = state.runs.find((r) => r.runKey === runKey);
+      if (!run) return;
+      const bugs = state.bugs.filter((b) => b.runKey === runKey);
+      for (const bug of bugs) {
+        if (['queued', 'fixing', 'self_check'].includes(bug.status)) {
+          bug.status = 'interrupted';
+          bug.acceptanceStatus = null;
+          bug.reasonCode = 'other';
+          bug.reason = `运行异常中止：${String(message).slice(0, 300)}`;
+          bug.statusDetail = bug.reason;
+          bug.updatedAt = nowIso;
+          bug.phases = [
+            ...(bug.phases ?? []),
+            makePhase({ ...this._phaseInput('运行异常中止', bug.reason, 'bad', at) }),
+          ];
+          interrupted.push(structuredClone(bug));
+        }
+      }
+      run.status = 'failed';
+      run.note = joinNotes(run.note, `运行异常：${String(message).slice(0, 500)}`);
+      run.finishedAt = nowIso;
+      run.durationMs = Math.max(0, at.getTime() - (Date.parse(run.startedAt) || at.getTime()));
+      run.counts.fixed = bugs.filter((b) => b.status === 'completed').length;
+      run.counts.awaitingAcceptance = bugs.filter((b) => b.status === 'completed' && b.acceptanceStatus == null).length;
+      run.counts.notCompleted = bugs.filter((b) => b.status === 'not_completed' || b.status === 'interrupted').length;
+    });
+    const req = (() => {
+      const run = this._runByKey(runKey);
+      return run ? this._getReq(run.requirementId) : null;
+    })();
+    const project = req ? this._getProject(req.projectId) : null;
+    if (req && project) {
+      for (const bug of interrupted) {
+        try {
+          await this._writeBugLog(bug, req, project, this._runByKey(runKey), at);
+        } catch {
+          /* best effort */
+        }
+      }
+    }
+    await this._notifyRun(runKey);
+  }
+
+  /* ------------------------------------------------------------------- single-bug */
+
+  /**
+   * Start a single-bug run (manual fix / reject rework / supplement retry). The caller has
+   * already checked eligibility and idempotency. Returns the new run + queued bug snapshot.
+   */
+  async startSingleRun({ bugKey, trigger = 'manual', mode = 'first-fix', feedback = null, note = null } = {}) {
+    const state = this.registry.state;
+    const found = findBugInState(state, bugKey);
+    if (!found) throw new BugDoctorError('not_found', `缺陷 ${bugKey} 不存在`);
+    const bug = found.bug;
+    const req = state.requirements.find((r) => r.id === bug.requirementId);
+    if (!req) throw new BugDoctorError('not_found', '需求不存在');
+    const project = state.projects.find((p) => p.id === req.projectId);
+    if (!project) throw new BugDoctorError('not_found', '项目不存在');
+    const at = this._now();
+    const date = formatLocalDate(at, this._tz());
+    const prefix = `${req.workItemId}@${date}#manual-`;
+    let nextIndex = 1;
+    for (const r of state.runs) {
+      if (!r.runKey.startsWith(prefix)) continue;
+      const n = Number(r.runKey.slice(prefix.length));
+      if (Number.isFinite(n) && n >= nextIndex) nextIndex = n + 1;
+    }
+    const runKey = `${prefix}${nextIndex}`;
+    const nowIso = at.toISOString();
+    let queuedBug = null;
+    let createdRun = null;
+    await this.registry.mutate((draft) => {
+      const run = this._buildRunRecord({ req, project, runKey, date, trigger, totalFetched: 1 });
+      run.trigger = trigger;
+      draft.runs.unshift(run);
+      createdRun = run;
+      // Look the bug up BEFORE removing it from the pending pool (a pending bug only lives there).
+      const live = findBugInState(draft, bugKey)?.bug;
+      // remove from pending pools
+      for (const key of Object.keys(draft.pendingPool ?? {})) {
+        const pool = draft.pendingPool[key];
+        if (Array.isArray(pool) && pool.some((b) => b.bugKey === bugKey)) {
+          draft.pendingPool[key] = pool.filter((b) => b.bugKey !== bugKey);
+        }
+      }
+      if (!live) return;
+      live.status = 'queued';
+      live.runKey = runKey;
+      live.runTrigger = trigger;
+      live.requirementTitle = req.title;
+      live.developmentBranch = req.developmentBranch;
+      live.reasonCode = null;
+      live.reason = null;
+      live.mergeSkipped = false;
+      live.branchMergedIntoAcceptance = false;
+      live.acceptanceBranch = null;
+      live.startedAt = nowIso;
+      live.elapsedLabel = '排队中';
+      live.statusDetail = '排队中 · 即将准备 worktree 与修复会话';
+      if (mode === 'rework' || trigger === 'rework') {
+        if (feedback) live.acceptanceFeedback = feedback;
+        if (note) live.supplementNote = note;
+      }
+      live.branch = live.branch || `fix/bug-${live.bugId}`;
+      live.phases = [
+        ...(live.phases ?? []),
+        makePhase({
+          ...this._phaseInput(
+            trigger === 'rework' ? '验收不通过 · 立即返工' : '立即诊治 · 单 bug 手动触发',
+            feedback
+              ? `验收反馈：${String(feedback).slice(0, 120)}`
+              : note
+                ? `补充说明：${String(note).slice(0, 120)}`
+                : '已创建单 bug 手动轮次',
+            'now',
+            at,
+          ),
+        }),
+      ];
+      live.updatedAt = nowIso;
+      const index = draft.bugs.findIndex((b) => b.bugKey === bugKey);
+      if (index >= 0) draft.bugs[index] = live;
+      else draft.bugs.push(live);
+      queuedBug = structuredClone(live);
+    });
+    this.cancelled.delete(bugKey);
+    this._trackRun(runKey, this._executeSingleRun({ runKey, reqId: req.id, bugKey, mode, feedback, note }));
+    return { run: structuredClone(createdRun), bug: queuedBug, runKey };
+  }
+
+  async _executeSingleRun({ runKey, reqId, bugKey, mode, feedback, note }) {
+    const req = this._getReq(reqId);
+    if (!req) throw new BugDoctorError('not_found', `需求 ${reqId} 不存在`);
+    const project = this._getProject(req.projectId);
+    if (!project) throw new BugDoctorError('not_found', '项目不存在');
+    const gate = await runGate({ trellis: this.trellis, project });
+    if (!gate.ok) {
+      const found = this._findBug(bugKey);
+      if (found && ['queued', 'fixing', 'self_check'].includes(found.bug.status)) {
+        const at = this._now();
+        const bug = await this._patchBug(bugKey, (b) => {
+          b.status = 'not_completed';
+          b.acceptanceStatus = null;
+          b.acceptanceFeedback = null;
+          b.reasonCode = 'trellis_missing';
+          b.reason = gate.gateError.message;
+          b.statusDetail = 'Trellis 门禁未通过';
+          b.phases = [
+            ...(b.phases ?? []),
+            makePhase({ ...this._phaseInput('门禁拦截 · 未进入修复', gate.gateError.message, 'bad', at) }),
+          ];
+        });
+        if (bug) {
+          try {
+            await this._writeBugLog(bug, req, project, this._runByKey(runKey), at);
+          } catch {
+            /* ignore */
+          }
+        }
+      }
+      await this._patchRun(runKey, (run) => {
+        run.gateError = { ...gate.gateError, logPath: run.logDir };
+      });
+      await this._finalizeRun(runKey, { gateFailed: true });
+      return;
+    }
+    await this._processBug({ runKey, req, project, item: { bugKey, mode, feedback, note } });
+    await this._mergeAndFinalize(runKey, req, project);
+  }
+
+  async _patchRun(runKey, mutator) {
+    return this.registry.mutate((state) => {
+      const run = state.runs.find((r) => r.runKey === runKey);
+      if (run) mutator(run);
+    });
+  }
+
+  /* ---------------------------------------------------------------------- per bug */
+
+  async _processBug({ runKey, req, project, item }) {
+    const bugKey = item.bugKey;
+    const started = this._findBug(bugKey);
+    if (!started || started.bug.status === 'interrupted') return;
+    const bugId = started.bug.bugId;
+    const controller = new AbortController();
+    this.active.set(bugKey, { runKey, controller, bugId, startedAt: Date.now() });
+    const signal = controller.signal;
+    const throwIfAborted = () => {
+      if (signal.aborted || this.cancelled.has(bugKey)) throw abortError();
+    };
+    try {
+      await this._patchBug(bugKey, (b) => {
+        b.status = 'fixing';
+        b.runKey = runKey;
+        b.startedAt = b.startedAt ?? this._nowIso();
+        b.elapsedLabel = '修复中';
+        b.developmentBranch = req.developmentBranch;
+        b.statusDetail = '正在准备 worktree';
+        b.updatedAt = this._nowIso();
+      });
+      // 1) worktree + baseline HEAD
+      const currentBug = this._findBug(bugKey)?.bug;
+      if (!currentBug) throw new BugDoctorError('not_found', '缺陷记录不存在');
+      const wt = await this.git.ensureWorktree({ project, bug: currentBug, requirement: req });
+      const baseHead = await this.git.head(wt.worktree);
+      throwIfAborted();
+      await this._patchBug(bugKey, (b) => {
+        b.worktree = wt.worktree;
+        b.branch = wt.branch;
+        b.developmentBranch = req.developmentBranch;
+        b.statusDetail = `${wt.branch} · ${wt.reused ? '复用已有 worktree' : '新建 worktree'}`;
+        b.phases = [
+          ...(b.phases ?? []),
+          makePhase({
+            ...this._phaseInput(
+              wt.reused ? '复用 worktree' : '创建 worktree',
+              `${wt.worktree} · 分支 ${wt.branch} ← ${wt.baseBranch || req.developmentBranch}`,
+              'now',
+            ),
+          }),
+        ];
+      });
+
+      // 2) defect details + attachment download (best effort)
+      let defect = null;
+      let attachments = [];
+      try {
+        const feishu = this.getFeishu ? await this.getFeishu() : null;
+        if (feishu && typeof feishu.fetchDefect === 'function') {
+          defect = await feishu.fetchDefect({ bugId, requirement: req });
+          attachments = await this._downloadAttachments(feishu, defect, req, bugId);
+        }
+      } catch {
+        defect = null;
+      }
+      throwIfAborted();
+      if (!defect) {
+        const live = this._findBug(bugKey)?.bug;
+        defect = {
+          bugId,
+          title: live?.title ?? `缺陷 ${bugId}`,
+          url: live?.url ?? '',
+          priority: live?.priority ?? null,
+          status: '',
+          description: '',
+          comments: [],
+          attachments: [],
+        };
+      }
+
+      // 3) prompt + fix session
+      const mode = item.mode === 'rework' ? 'rework' : 'first-fix';
+      const liveBeforePrompt = this._findBug(bugKey)?.bug;
+      const prompt = buildFixPrompt({
+        mode,
+        bug: liveBeforePrompt,
+        requirement: req,
+        project,
+        defect,
+        worktree: wt.worktree,
+        branch: wt.branch,
+        selfCheckMaxRounds: Number(this._settings().selfCheckMaxRounds ?? this.config.selfCheckMaxRounds ?? 3),
+        feedback: item.feedback ?? null,
+        note: item.note ?? null,
+        attachments,
+      });
+      await this._patchBug(bugKey, (b) => {
+        b.status = 'fixing';
+        b.phases = [
+          ...(b.phases ?? []),
+          makePhase({
+            ...this._phaseInput(
+              '启动修复会话',
+              `模式：${mode === 'rework' ? '返工' : '首次修复'} · DSH 会话 cwd=${wt.worktree}`,
+              'now',
+            ),
+          }),
+        ];
+      });
+      let launched;
+      try {
+        launched = await this.fixSession.launch({
+          bug: liveBeforePrompt,
+          requirement: req,
+          project,
+          worktree: wt.worktree,
+          branch: wt.branch,
+          prompt,
+          signal,
+          mode,
+          ...(liveBeforePrompt?.sessionId ? { sessionId: liveBeforePrompt.sessionId } : {}),
+          onSession: async (sessionId) => {
+            await this._patchBug(bugKey, (b) => {
+              b.sessionId = sessionId;
+              b.phases = [
+                ...(b.phases ?? []),
+                makePhase({ ...this._phaseInput('DSH 会话已创建', `session ${sessionId}`, 'neutral') }),
+              ];
+            });
+          },
+        });
+      } catch (error) {
+        if (isAbort(error) || signal.aborted) throw abortError();
+        const message = error instanceof Error ? error.message : String(error);
+        const unavailable = error?.code === 'fix_session_unavailable';
+        await this._finishBugNotCompleted(runKey, req, project, bugKey, {
+          reasonCode: 'other',
+          reason: unavailable ? 'DSH 会话服务不可用，未启动修复会话' : `修复会话失败：${message}`,
+          evidence: { error: message },
+        });
+        return;
+      }
+      throwIfAborted();
+      if (launched?.sessionId) {
+        const liveNow = this._findBug(bugKey)?.bug;
+        if (liveNow && liveNow.sessionId !== launched.sessionId) {
+          await this._patchBug(bugKey, (b) => {
+            b.sessionId = launched.sessionId;
+          });
+        }
+      }
+
+      // 4) outcome + self-check gate
+      if (launched?.outcome === 'not_completed') {
+        await this._finishBugNotCompleted(runKey, req, project, bugKey, {
+          reasonCode: normalizeReasonCode(launched.reasonCode ?? 'other'),
+          reason: launched.reason || '修复会话报告未完成',
+          evidence: launched.evidence ?? null,
+          fixSummary: launched.fixSummary ?? null,
+          selfCheck: launched.selfCheck ?? null,
+        });
+        return;
+      }
+      const maxRounds = Number(this._settings().selfCheckMaxRounds ?? this.config.selfCheckMaxRounds ?? 3);
+      const selfCheck =
+        launched?.selfCheck && typeof launched.selfCheck === 'object'
+          ? {
+              rounds: Number.isFinite(Number(launched.selfCheck.rounds)) ? Number(launched.selfCheck.rounds) : 0,
+              passed: launched.selfCheck.passed === true,
+              residual: Array.isArray(launched.selfCheck.residual) ? launched.selfCheck.residual.map(String) : [],
+            }
+          : null;
+      if (selfCheck && selfCheck.passed === false) {
+        await this._finishBugNotCompleted(runKey, req, project, bugKey, {
+          reasonCode: 'self_check_exhausted',
+          reason: `自检未通过${selfCheck.residual.length ? `：${selfCheck.residual.join('；')}` : ''}`,
+          selfCheck,
+          fixSummary: launched?.fixSummary ?? null,
+          evidence: launched?.evidence ?? null,
+        });
+        return;
+      }
+      if (selfCheck && selfCheck.rounds > maxRounds) {
+        await this._finishBugNotCompleted(runKey, req, project, bugKey, {
+          reasonCode: 'self_check_exhausted',
+          reason: `自检 ${selfCheck.rounds} 轮，超过上限 ${maxRounds} 轮${selfCheck.residual.length ? `；残留：${selfCheck.residual.join('；')}` : ''}`,
+          selfCheck,
+          fixSummary: launched?.fixSummary ?? null,
+          evidence: launched?.evidence ?? null,
+        });
+        return;
+      }
+      await this._patchBug(bugKey, (b) => {
+        b.status = 'self_check';
+        if (selfCheck) b.selfCheck = selfCheck;
+        b.phases = [
+          ...(b.phases ?? []),
+          makePhase({
+            ...this._phaseInput(
+              '自检完成',
+              selfCheck
+                ? `${selfCheck.rounds} 轮 · ${selfCheck.passed ? '通过' : '未通过'}${selfCheck.residual.length ? ` · 残留：${selfCheck.residual.join('；').slice(0, 160)}` : ''}`
+                : '未收到结构化自检结果，以 git 实况为准',
+              selfCheck ? (selfCheck.passed ? 'ok' : 'warn') : 'warn',
+            ),
+          }),
+        ];
+      });
+      throwIfAborted();
+
+      // 5) commit validation + amend fallback (worktree only)
+      const info = await this.git.commitInfo(wt.worktree);
+      const statusInfo = await this.git.status(wt.worktree);
+      const hasNewCommit = Boolean(info.hash && info.hash !== baseHead);
+      if (!hasNewCommit) {
+        await this._finishBugNotCompleted(runKey, req, project, bugKey, {
+          reasonCode: 'other',
+          reason: statusInfo.dirty
+            ? '修复会话产生了未提交的改动，未通过提交校验（没有新的 commit）'
+            : '修复会话未产生任何提交（未通过提交校验）',
+          evidence: { head: info.hash, baseHead, dirty: statusInfo.dirty, diffStat: statusInfo.diffStat },
+          selfCheck,
+          fixSummary: launched?.fixSummary ?? null,
+        });
+        return;
+      }
+      let finalInfo = info;
+      let validation = validateCommitMessage({ subject: info.subject, body: info.body, requirementId: req.workItemId });
+      if (!validation.ok) {
+        const normalized = normalizeCommitMessage({
+          subject: info.subject,
+          body: info.body,
+          requirementId: req.workItemId,
+          bugId,
+        });
+        try {
+          await this.git.amendCommit({
+            worktree: wt.worktree,
+            project,
+            subject: normalized.subject,
+            body: normalized.body,
+          });
+        } catch (error) {
+          await this._finishBugNotCompleted(runKey, req, project, bugKey, {
+            reasonCode: 'other',
+            reason: `提交信息不合规，且 amend 兜底失败：${error instanceof Error ? error.message : String(error)}`,
+            evidence: { subject: info.subject, problems: validation.problems },
+            selfCheck,
+          });
+          return;
+        }
+        finalInfo = await this.git.commitInfo(wt.worktree);
+        validation = validateCommitMessage({
+          subject: finalInfo.subject,
+          body: finalInfo.body,
+          requirementId: req.workItemId,
+        });
+        if (!validation.ok) {
+          await this._finishBugNotCompleted(runKey, req, project, bugKey, {
+            reasonCode: 'other',
+            reason: `提交信息经 amend 兜底后仍不合规：${validation.problems.join('；')}`,
+            evidence: { subject: finalInfo.subject, problems: validation.problems },
+            selfCheck,
+          });
+          return;
+        }
+        await this._patchBug(bugKey, (b) => {
+          b.phases = [
+            ...(b.phases ?? []),
+            makePhase({
+              ...this._phaseInput(
+                'amend 兜底补齐提交信息',
+                `原提交信息不合规：${validation.problems.join('；')}`,
+                'warn',
+              ),
+            }),
+          ];
+        });
+      }
+      await this._patchBug(bugKey, (b) => {
+        b.commit = finalInfo.subject;
+        b.commitHash = finalInfo.hash;
+        b.phases = [
+          ...(b.phases ?? []),
+          makePhase({
+            ...this._phaseInput('commit 校验通过', `${finalInfo.hash.slice(0, 8)} · ${finalInfo.subject}`, 'ok'),
+          }),
+        ];
+      });
+      throwIfAborted();
+
+      // 6) push + review (skip for unsupported platform)
+      if (project.platform === 'unsupported') {
+        await this._finishBugCompleted(runKey, req, project, bugKey, {
+          mr: null,
+          fixSummary: launched?.fixSummary ?? '',
+          selfCheck,
+          mergeSkipped: true,
+          extraDetail: '平台不支持 → 仅保留本地 commit，不 push、不建 MR/PR、不合并验收分支',
+        });
+        return;
+      }
+      let mr = null;
+      try {
+        await retryAsync(
+          async () => {
+            throwIfAborted();
+            await this.git.push({ worktree: wt.worktree, project, branch: wt.branch });
+          },
+          { attempts: 3, delayMs: this.config.retryDelayMs ?? 600 },
+        );
+        const liveAfterCommit = this._findBug(bugKey)?.bug;
+        const existingMr = liveAfterCommit?.mr && liveAfterCommit.mr.url ? liveAfterCommit.mr : null;
+        if (existingMr) {
+          mr = existingMr;
+        } else {
+          mr = await retryAsync(
+            async () => {
+              throwIfAborted();
+              return this.review.create({
+                project,
+                requirement: req,
+                bug: {
+                  ...liveAfterCommit,
+                  commit: finalInfo.subject,
+                  commitHash: finalInfo.hash,
+                  branch: wt.branch,
+                  worktree: wt.worktree,
+                },
+                fixSummary: launched?.fixSummary ?? '',
+              });
+            },
+            { attempts: 3, delayMs: this.config.retryDelayMs ?? 600 },
+          );
+        }
+      } catch (error) {
+        if (isAbort(error) || signal.aborted) throw abortError();
+        await this._finishBugNotCompleted(runKey, req, project, bugKey, {
+          reasonCode: 'mr_push_failed',
+          reason: `推送或创建 MR/PR 失败（已重试 2 次）：${error instanceof Error ? error.message : String(error)}`,
+          evidence: { branch: wt.branch, commit: finalInfo.hash },
+          selfCheck,
+          fixSummary: launched?.fixSummary ?? null,
+        });
+        return;
+      }
+      throwIfAborted();
+      await this._finishBugCompleted(runKey, req, project, bugKey, {
+        mr,
+        fixSummary: launched?.fixSummary ?? '',
+        selfCheck,
+      });
+    } catch (error) {
+      if (isAbort(error) || signal.aborted) {
+        try {
+          await this._finishBugInterrupted(runKey, req, project, bugKey);
+        } catch {
+          /* ignore */
+        }
+      } else {
+        try {
+          const message = error instanceof Error ? error.message : String(error);
+          await this._finishBugNotCompleted(runKey, req, project, bugKey, {
+            reasonCode: 'other',
+            reason: `修复流水线异常：${message}`,
+            evidence: { error: message },
+          });
+        } catch {
+          /* never let a cleanup failure escape into unhandled rejection */
+        }
+      }
+    } finally {
+      this.active.delete(bugKey);
+      this.cancelled.delete(bugKey);
+    }
+  }
+
+  async _downloadAttachments(feishu, defect, requirement, bugId) {
+    const list = Array.isArray(defect?.attachments) ? defect.attachments : [];
+    if (!list.length || typeof feishu.downloadAttachment !== 'function') return list;
+    const destDir = path.join(this.config.dataDir, 'cache', 'defects', String(bugId));
+    const out = [];
+    for (const attachment of list.slice(0, 6)) {
+      try {
+        const saved = await feishu.downloadAttachment(attachment, {
+          projectKey: requirement.projectKey,
+          bugId,
+          destDir,
+        });
+        out.push({ ...attachment, localPath: saved?.path ?? null });
+      } catch {
+        out.push({ ...attachment });
+      }
+    }
+    return out;
+  }
+
+  /* ----------------------------------------------------------------- finalisers */
+
+  async _finishBugCompleted(
+    runKey,
+    req,
+    project,
+    bugKey,
+    { mr = null, fixSummary = '', selfCheck = null, mergeSkipped = false, extraDetail = null } = {},
+  ) {
+    const at = this._now();
+    const bug = await this._patchBug(bugKey, (b) => {
+      b.status = 'completed';
+      b.acceptanceStatus = null;
+      b.acceptanceFeedback = null;
+      b.acceptedAt = null;
+      b.rejectedAt = null;
+      b.reasonCode = null;
+      b.reason = null;
+      b.mergeSkipped = Boolean(mergeSkipped);
+      b.mr = mr ?? b.mr ?? null;
+      b.fixSummary = fixSummary || b.fixSummary || '';
+      b.selfCheck = selfCheck ?? b.selfCheck ?? null;
+      b.elapsedLabel = null;
+      b.statusDetail = extraDetail || `${b.branch ?? ''} · 待验收`.trim();
+      b.phases = [
+        ...(b.phases ?? []),
+        makePhase({
+          ...this._phaseInput(
+            mr ? '修复完成 · 已创建 MR/PR' : '修复完成 · 本地提交',
+            extraDetail || (mr?.url ? `${mr.label ?? 'MR/PR'}：${mr.url}` : `${b.commit ?? 'commit'} 已就绪`),
+            'ok',
+            at,
+          ),
+          ...(mr?.url ? { linkLabel: mr.label ?? 'MR/PR', linkHref: mr.url } : {}),
+        }),
+      ];
+    });
+    if (!bug) return;
+    try {
+      await this._writeBugLog(bug, req, project, this._runByKey(runKey), at);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      await this._patchBug(bugKey, (b) => {
+        b.status = 'not_completed';
+        b.reasonCode = 'other';
+        b.reason = `医生日志写入失败：${message}`;
+        b.statusDetail = '医生日志写入失败';
+        b.phases = [...(b.phases ?? []), makePhase({ ...this._phaseInput('日志写入失败', message, 'bad', at) })];
+      });
+    }
+  }
+
+  async _finishBugNotCompleted(
+    runKey,
+    req,
+    project,
+    bugKey,
+    { reasonCode = 'other', reason = '', evidence = null, fixSummary = null, selfCheck = null } = {},
+  ) {
+    const at = this._now();
+    const code = normalizeReasonCode(reasonCode);
+    const text = String(reason || labelForReasonCode(code));
+    const bug = await this._patchBug(bugKey, (b) => {
+      b.status = 'not_completed';
+      b.acceptanceStatus = null;
+      b.acceptanceFeedback = null;
+      b.acceptedAt = null;
+      b.rejectedAt = null;
+      b.reasonCode = code;
+      b.reason = text;
+      b.statusDetail = text;
+      b.elapsedLabel = null;
+      if (fixSummary) b.fixSummary = fixSummary;
+      if (selfCheck) b.selfCheck = selfCheck;
+      b.phases = [
+        ...(b.phases ?? []),
+        makePhase({ ...this._phaseInput(`无法完成 · ${labelForReasonCode(code)}`, text, 'bad', at) }),
+      ];
+    });
+    if (!bug) return;
+    try {
+      await this._writeBugLog({ ...bug, evidence }, req, project, this._runByKey(runKey), at);
+    } catch {
+      /* the bug record still carries the reason even when the log cannot be written */
+    }
+  }
+
+  async _finishBugInterrupted(runKey, req, project, bugKey) {
+    const at = this._now();
+    const bug = await this._patchBug(bugKey, (b) => {
+      if (b.status === 'interrupted') return;
+      if (b.status === 'completed' || b.status === 'not_completed') return;
+      b.status = 'interrupted';
+      b.acceptanceStatus = null;
+      b.acceptanceFeedback = null;
+      b.reasonCode = 'other';
+      b.reason = '用户终止 · 本次 session 已取消';
+      b.statusDetail = '用户终止 · 本次 session 已取消';
+      b.elapsedLabel = '已终止';
+      b.phases = [
+        ...(b.phases ?? []),
+        makePhase({ ...this._phaseInput('用户终止本次诊治', 'session 已取消 · 未产生提交', 'warn', at) }),
+      ];
+    });
+    if (!bug) return;
+    try {
+      await this._writeBugLog(bug, req, project, this._runByKey(runKey), at);
+    } catch {
+      /* best effort */
+    }
+  }
+
+  /* ------------------------------------------------------------------ abort / cleanup */
+
+  async abortFix(bugKey) {
+    const found = this._findBug(bugKey);
+    if (!found) throw new BugDoctorError('not_found', `缺陷 ${bugKey} 不存在`);
+    const bug = found.bug;
+    const active = this.active.get(bugKey);
+    const isFixing = ['queued', 'fixing', 'self_check'].includes(bug.status);
+    if (!active && !isFixing) throw new BugDoctorError('conflict', '当前没有正在进行的修复会话，无法终止。');
+    if (active) {
+      this.cancelled.add(bugKey);
+      try {
+        active.controller.abort();
+      } catch {
+        /* ignore */
+      }
+    }
+    const sessionId = bug.sessionId;
+    if (sessionId && this.fixSession && typeof this.fixSession.cancel === 'function') {
+      try {
+        await this.fixSession.cancel({ bugKey, sessionId, bug: structuredClone(bug) });
+      } catch {
+        /* best effort */
+      }
+    }
+    const at = this._now();
+    const updated = await this._patchBug(bugKey, (b) => {
+      if (!['queued', 'fixing', 'self_check'].includes(b.status)) return;
+      b.status = 'interrupted';
+      b.acceptanceStatus = null;
+      b.acceptanceFeedback = null;
+      b.reasonCode = 'other';
+      b.reason = '用户终止 · 本次 session 已取消';
+      b.statusDetail = '用户终止 · 本次 session 已取消';
+      b.elapsedLabel = '已终止';
+      b.phases = [
+        ...(b.phases ?? []),
+        makePhase({ ...this._phaseInput('用户终止本次诊治', 'session 已取消 · 未产生提交', 'warn', at) }),
+      ];
+    });
+    // If no pipeline task owns this bug (e.g. it was still waiting in the queue), persist the
+    // interrupted log now; an active pipeline will write it from _finishBugInterrupted.
+    if (!active && updated) {
+      const req = this._getReq(updated.requirementId);
+      const project = req ? this._getProject(req.projectId) : null;
+      if (req && project) {
+        try {
+          await this._writeBugLog(updated, req, project, this._runByKey(updated.runKey), at);
+        } catch {
+          /* ignore */
+        }
+      }
+    }
+  }
+
+  async cleanupWorktree(bugKey) {
+    const found = this._findBug(bugKey);
+    if (!found) throw new BugDoctorError('not_found', `缺陷 ${bugKey} 不存在`);
+    const bug = found.bug;
+    if (bug.acceptanceStatus !== 'accepted') {
+      return { ok: false, bugKey, message: '只有验收通过的 bug 才能清理 worktree。' };
+    }
+    // Try to refresh the MR merged flag before blocking the cleanup.
+    if (bug.mr && !bug.mr.merged && this.review && typeof this.review.checkMerged === 'function') {
+      try {
+        const req = this._getReq(bug.requirementId);
+        const project = req ? this._getProject(req.projectId) : null;
+        if (req && project) {
+          const merged = await this.review.checkMerged({ project, requirement: req, bug });
+          if (merged) {
+            await this._patchBug(bugKey, (b) => {
+              if (b.mr) b.mr = { ...b.mr, merged: true };
+            });
+            bug.mr = { ...(bug.mr ?? {}), merged: true };
+          }
+        }
+      } catch {
+        /* best effort */
+      }
+    }
+    if (!bug.mr?.merged) {
+      return { ok: false, bugKey, message: 'MR/PR 尚未合并，worktree 暂时保留。' };
+    }
+    if (!bug.worktree) {
+      return { ok: false, bugKey, message: '该 bug 没有登记 worktree（可能已清理）。' };
+    }
+    const req = this._getReq(bug.requirementId);
+    const project = req ? this._getProject(req.projectId) : null;
+    if (!project) return { ok: false, bugKey, message: '项目记录不存在，无法清理。' };
+    const result = await this.git.cleanupWorktree({ project, worktree: bug.worktree });
+    if (result.ok) {
+      await this._patchBug(bugKey, (b) => {
+        b.worktree = null;
+        b.phases = [
+          ...(b.phases ?? []),
+          makePhase({
+            ...this._phaseInput('清理 worktree', '已移除本地 worktree，分支保留待 MR/PR 合并。', 'neutral'),
+          }),
+        ];
+      });
+      return { ok: true, bugKey, message: 'worktree 已清理，分支保留。' };
+    }
+    return { ok: false, bugKey, message: result.message || '清理 worktree 失败' };
+  }
+
+  /* -------------------------------------------------------------------- reconcile */
+
+  /**
+   * Startup reconciliation: running runs become terminal, in-flight bugs become `interrupted`
+   * (never auto-replayed). Safe to call when there is nothing to do.
+   */
+  async reconcile() {
+    const at = this._now();
+    const nowIso = at.toISOString();
+    const touched = [];
+    await this.registry.mutate((state) => {
+      const activeRunKeys = new Set(state.runs.filter((r) => r.status === 'running').map((r) => r.runKey));
+      for (const run of state.runs) {
+        if (run.status !== 'running') continue;
+        const bugs = state.bugs.filter((b) => b.runKey === run.runKey);
+        for (const bug of bugs) {
+          if (!['queued', 'fixing', 'self_check'].includes(bug.status)) continue;
+          bug.status = 'interrupted';
+          bug.acceptanceStatus = null;
+          bug.reasonCode = 'other';
+          bug.reason = '进程重启 · 本次修复会话已中断，可在 UI 补充说明或重试';
+          bug.statusDetail = bug.reason;
+          bug.elapsedLabel = '已中断';
+          bug.updatedAt = nowIso;
+          bug.phases = [
+            ...(bug.phases ?? []),
+            makePhase({ ...this._phaseInput('Host 重启对账', '会话已中断，不自动重放', 'warn', at) }),
+          ];
+          touched.push(bug.bugId);
+        }
+        run.status = run.gateError
+          ? 'gate_failed'
+          : bugs.some((b) => b.status === 'completed')
+            ? 'ready_for_acceptance'
+            : 'failed';
+        run.finishedAt = nowIso;
+        run.durationMs = Math.max(0, at.getTime() - (Date.parse(run.startedAt) || at.getTime()));
+        run.note = joinNotes(run.note, 'Host 重启后对账：未完成的修复会话已标记为中断，不自动重放');
+      }
+      for (const bug of state.bugs) {
+        if (!['queued', 'fixing', 'self_check'].includes(bug.status)) continue;
+        if (bug.runKey && activeRunKeys.has(bug.runKey)) continue;
+        bug.status = 'interrupted';
+        bug.acceptanceStatus = null;
+        bug.reasonCode = 'other';
+        bug.reason = '进程重启 · 未找到进行中的 run，已标记中断';
+        bug.statusDetail = bug.reason;
+        bug.updatedAt = nowIso;
+        bug.phases = [
+          ...(bug.phases ?? []),
+          makePhase({ ...this._phaseInput('Host 重启对账', bug.reason, 'warn', at) }),
+        ];
+        touched.push(bug.bugId);
+      }
+    });
+    return { interrupted: touched };
+  }
+
+  /* --------------------------------------------------------------------- notify */
+
+  async _notifyRun(runKey) {
+    if (typeof this.notify !== 'function') return;
+    try {
+      const state = this.registry.state;
+      const run = state.runs.find((r) => r.runKey === runKey);
+      if (!run) return;
+      const req = state.requirements.find((r) => r.id === run.requirementId) ?? null;
+      const project = state.projects.find((p) => p.id === run.projectId) ?? null;
+      const bugs = state.bugs.filter((b) => b.runKey === runKey);
+      const result = await this.notify({
+        run: structuredClone(run),
+        bugs: structuredClone(bugs),
+        requirement: req ? structuredClone(req) : null,
+        project: project ? structuredClone(project) : null,
+      });
+      if (result && result.ok === false) {
+        await this._appendRunNote(runKey, `通知发送失败：${result.message ?? '未知错误'}`);
+      }
+    } catch (error) {
+      try {
+        await this._appendRunNote(runKey, `通知发送失败：${error instanceof Error ? error.message : String(error)}`);
+      } catch {
+        /* notification failure never changes the run result */
+      }
+    }
+  }
+}
+
+export { hasBugInState };

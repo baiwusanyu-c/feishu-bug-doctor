@@ -1,0 +1,501 @@
+/**
+ * Git subprocess wrapper — array arguments only, never a shell.
+ *
+ * All write operations (amend / merge / worktree remove / push) first assert that their cwd is
+ * inside the plugin-managed worktrees root of a registered project, so the main checkout can
+ * never be modified by accident (D1 safety boundary). Read-only inspection of the main repo
+ * uses `git -C <repo>`.
+ */
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { BugDoctorError } from './errors.js';
+import { parseRemoteUrl } from './remote-url.js';
+import { safeFileToken } from './util/ids.js';
+
+const defaultExecFile = promisify(execFile);
+
+export class GitError extends Error {
+  constructor(message, { code = 'git_failed', args = [], cwd = '', exitCode = null, stderr = '', stdout = '' } = {}) {
+    super(message);
+    this.name = 'GitError';
+    this.code = code;
+    this.args = args;
+    this.cwd = cwd;
+    this.exitCode = exitCode;
+    this.stderr = stderr;
+    this.stdout = stdout;
+  }
+}
+
+function samePath(a, b) {
+  const ra = path.resolve(String(a));
+  const rb = path.resolve(String(b));
+  if (process.platform === 'win32') return ra.toLowerCase() === rb.toLowerCase();
+  return ra === rb;
+}
+
+function isInside(parent, child) {
+  const rel = path.relative(path.resolve(parent), path.resolve(child));
+  return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
+}
+
+function sanitizeSegment(value) {
+  return (
+    String(value ?? '')
+      .replace(/[\\/:*?"<>|\s]+/g, '_')
+      .replace(/^_+|_+$/g, '') || 'project'
+  );
+}
+
+export class GitOps {
+  /**
+   * @param {object} [options]
+   * @param {Function} [options.execFileImpl] async (file, args, options) => {stdout, stderr}
+   * @param {string} [options.gitExecutable]
+   * @param {string|null} [options.worktreesRoot] explicit root; default <project parent>/.fbd-worktrees
+   */
+  constructor({
+    execFileImpl = defaultExecFile,
+    gitExecutable = 'git',
+    worktreesRoot = null,
+    logger = null,
+    fsImpl = fs,
+  } = {}) {
+    this.exec = execFileImpl;
+    this.git = gitExecutable || 'git';
+    this.worktreesRoot = worktreesRoot ? path.resolve(worktreesRoot) : null;
+    this.logger = logger;
+    this.fs = fsImpl;
+  }
+
+  async _run(args, { cwd, allowFail = false, timeoutMs = 120_000 } = {}) {
+    const options = { cwd, windowsHide: true, maxBuffer: 32 * 1024 * 1024, encoding: 'utf8', timeout: timeoutMs };
+    try {
+      const result = await this.exec(this.git, args, options);
+      const stdout = String(result?.stdout ?? '').replace(/\r\n/g, '\n');
+      const stderr = String(result?.stderr ?? '').replace(/\r\n/g, '\n');
+      return { ok: true, stdout, stderr, exitCode: 0 };
+    } catch (error) {
+      const stdout = String(error?.stdout ?? '').replace(/\r\n/g, '\n');
+      const stderr = String(error?.stderr ?? error?.message ?? '').replace(/\r\n/g, '\n');
+      const exitCode = typeof error?.code === 'number' ? error.code : null;
+      if (allowFail) return { ok: false, stdout, stderr, exitCode };
+      throw new GitError(`git ${args.join(' ')} 失败：${stderr.trim().split('\n').slice(-3).join(' ').slice(0, 600)}`, {
+        args,
+        cwd: cwd ?? '',
+        exitCode,
+        stderr,
+        stdout,
+      });
+    }
+  }
+
+  async _git(cwd, args, opts = {}) {
+    return this._run(['-C', cwd, ...args], { cwd: cwd ?? undefined, ...opts });
+  }
+
+  /* ------------------------------------------------------------------ read / probe */
+
+  async isGitRepo(dir) {
+    const res = await this._git(dir, ['rev-parse', '--is-inside-work-tree'], { allowFail: true });
+    return res.ok && res.stdout.trim() === 'true';
+  }
+
+  async toplevel(dir) {
+    const res = await this._git(dir, ['rev-parse', '--show-toplevel'], { allowFail: true });
+    if (!res.ok || !res.stdout.trim()) return null;
+    return path.resolve(res.stdout.trim());
+  }
+
+  async remoteUrlOf(repoPath) {
+    let res = await this._git(repoPath, ['remote', 'get-url', 'origin'], { allowFail: true });
+    if (res.ok && res.stdout.trim()) return res.stdout.trim().split('\n')[0].trim();
+    res = await this._git(repoPath, ['config', '--get', 'remote.origin.url'], { allowFail: true });
+    if (res.ok && res.stdout.trim()) return res.stdout.trim();
+    res = await this._git(repoPath, ['remote', '-v'], { allowFail: true });
+    if (res.ok && res.stdout.trim()) {
+      const line = res.stdout.split('\n').find((l) => /\s\(fetch\)\s*$/.test(l)) ?? res.stdout.split('\n')[0];
+      return line?.replace(/\s+\(fetch\)\s*$/, '').split(/\s+/)[1] ?? '';
+    }
+    return '';
+  }
+
+  async lsRemoteHeads(repoPath, branch = null) {
+    const args = ['ls-remote', '--heads', 'origin'];
+    if (branch) args.push(`refs/heads/${branch}`);
+    const res = await this._git(repoPath, args, { allowFail: false, timeoutMs: 60_000 });
+    const names = [];
+    for (const line of res.stdout.split('\n')) {
+      const m = /\trefs\/heads\/(.+)$/.exec(line.trim()) ?? /refs\/heads\/(.+)$/.exec(line);
+      if (m) names.push(m[1].trim());
+    }
+    return names;
+  }
+
+  async listRemoteBranches(repoPath) {
+    try {
+      return await this.lsRemoteHeads(repoPath);
+    } catch {
+      const res = await this._git(repoPath, ['for-each-ref', '--format=%(refname:short)', 'refs/heads'], {
+        allowFail: true,
+      });
+      return res.ok
+        ? res.stdout
+            .split('\n')
+            .map((s) => s.trim())
+            .filter(Boolean)
+        : [];
+    }
+  }
+
+  async remoteBranchExists(repoPath, branch) {
+    const names = await this.lsRemoteHeads(repoPath, branch);
+    return names.includes(branch);
+  }
+
+  async defaultBranchOf(repoPath) {
+    const sym = await this._git(repoPath, ['symbolic-ref', '--quiet', '--short', 'refs/remotes/origin/HEAD'], {
+      allowFail: true,
+    });
+    if (sym.ok && sym.stdout.trim()) return sym.stdout.trim().replace(/^origin\//, '');
+    const ls = await this._git(repoPath, ['ls-remote', '--symref', 'origin', 'HEAD'], {
+      allowFail: true,
+      timeoutMs: 60_000,
+    });
+    if (ls.ok) {
+      const m = /^ref:\s+refs\/heads\/([^\s]+)\s+HEAD/m.exec(ls.stdout);
+      if (m) return m[1];
+    }
+    const branches = await this.listRemoteBranches(repoPath);
+    if (branches.includes('main')) return 'main';
+    if (branches.includes('master')) return 'master';
+    return branches[0] ?? 'main';
+  }
+
+  async probe(projectPath) {
+    const abs = path.resolve(String(projectPath ?? ''));
+    try {
+      const stat = await this.fs.stat(abs);
+      if (!stat.isDirectory())
+        throw new BugDoctorError('invalid_path', '这个路径不是文件夹，请输入本地 Git 仓库的绝对路径。');
+    } catch (error) {
+      if (error instanceof BugDoctorError) throw error;
+      throw new BugDoctorError('invalid_path', `项目路径不存在或不可读：${abs}`);
+    }
+    const top = await this.toplevel(abs);
+    if (!top) throw new BugDoctorError('not_git_repo', `不是 Git 仓库（git rev-parse --show-toplevel 失败）：${abs}`);
+    const rawRemote = await this.remoteUrlOf(top);
+    const parsed = parseRemoteUrl(rawRemote);
+    const branches = await this.listRemoteBranches(top);
+    const defaultBranch = await this.defaultBranchOf(top);
+    const warnings = [];
+    if (!rawRemote) warnings.push('仓库没有 origin 远端；无法 push 或创建 MR/PR');
+    if (parsed.platform === 'unsupported' && rawRemote) warnings.push(`不支持的远端主机：${parsed.host || '未知'}`);
+    return {
+      path: abs,
+      toplevel: top,
+      title: path.basename(top),
+      defaultBranch,
+      remoteUrl: parsed.remoteUrl,
+      remoteHost: parsed.host,
+      platform: parsed.platform,
+      orgId: parsed.orgId,
+      repo: parsed.repo,
+      branches,
+      warnings,
+    };
+  }
+
+  /* -------------------------------------------------------------------- worktrees */
+
+  worktreesRootFor(project) {
+    if (this.worktreesRoot) return this.worktreesRoot;
+    const projectPath = project?.path ?? project;
+    return path.join(path.dirname(path.resolve(String(projectPath))), '.fbd-worktrees');
+  }
+
+  worktreePath(project, bugId) {
+    const title = sanitizeSegment(project?.title || path.basename(project?.path ?? 'project'));
+    return path.join(this.worktreesRootFor(project), title, `wt-bug-${safeFileToken(bugId, 'bug')}`);
+  }
+
+  acceptanceWorktreePath(project, date, reqWorkItemId) {
+    const title = sanitizeSegment(project?.title || path.basename(project?.path ?? 'project'));
+    return path.join(this.worktreesRootFor(project), title, `acc-${safeFileToken(`${date}_id_${reqWorkItemId}`)}`);
+  }
+
+  /** Throws unless `cwd` is strictly inside the plugin-managed worktrees root of the project. */
+  assertWorktreeCwd(cwd, project) {
+    const root = this.worktreesRootFor(project);
+    const resolved = path.resolve(String(cwd ?? ''));
+    if (!isInside(root, resolved)) {
+      throw new BugDoctorError(
+        'unsafe_cwd',
+        `拒绝在非插件 worktree 目录执行写操作：${resolved}（worktree 根 ${root}）`,
+      );
+    }
+    if (project?.path && samePath(project.path, resolved)) {
+      throw new BugDoctorError('unsafe_cwd', '拒绝在主检出目录执行写操作。');
+    }
+    return resolved;
+  }
+
+  async _isWorktreeAt(wtPath) {
+    const res = await this._git(wtPath, ['rev-parse', '--show-toplevel'], { allowFail: true });
+    return res.ok && samePath(res.stdout.trim(), wtPath);
+  }
+
+  async _branchExistsLocal(repoPath, branch) {
+    const res = await this._git(repoPath, ['show-ref', '--verify', '--quiet', `refs/heads/${branch}`], {
+      allowFail: true,
+    });
+    return res.ok;
+  }
+
+  async _dirExists(dir) {
+    try {
+      const stat = await this.fs.stat(dir);
+      return stat.isDirectory();
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Ensure the per-bug worktree exists (reuse first, never recreate). Never touches the main
+   * checkout. Branch = `fix/bug-<id>`; base = requirement.developmentBranch.
+   * @returns {Promise<{worktree:string, branch:string, reused:boolean, baseBranch:string}>}
+   */
+  async ensureWorktree({ project, bug, requirement }) {
+    const repo = project.path;
+    const bugId = bug.bugId;
+    const branch = bug.branch || `fix/bug-${bugId}`;
+    const devBranch = requirement?.developmentBranch || project.defaultBranch || 'main';
+    const wtPath = bug.worktree || this.worktreePath(project, bugId);
+    if (await this._dirExists(wtPath)) {
+      if (await this._isWorktreeAt(wtPath)) {
+        const cur = await this._git(wtPath, ['rev-parse', '--abbrev-ref', 'HEAD'], { allowFail: true });
+        return {
+          worktree: wtPath,
+          branch: cur.ok && cur.stdout.trim() ? cur.stdout.trim() : branch,
+          reused: true,
+          baseBranch: devBranch,
+        };
+      }
+      throw new GitError(`worktree 路径已存在但不是有效 git worktree：${wtPath}`, {
+        code: 'worktree_invalid',
+        cwd: wtPath,
+      });
+    }
+    await this._git(repo, ['worktree', 'prune'], { allowFail: true });
+    if (await this._branchExistsLocal(repo, branch)) {
+      await this._git(repo, ['worktree', 'add', wtPath, branch]);
+      return { worktree: wtPath, branch, reused: false, baseBranch: devBranch };
+    }
+    // Branch missing locally: try the remote fix branch first (recreate from log), then base.
+    let remoteFix;
+    try {
+      remoteFix = await this.lsRemoteHeads(repo, branch);
+    } catch {
+      remoteFix = [];
+    }
+    if (remoteFix.includes(branch)) {
+      await this._git(repo, ['fetch', 'origin', branch], { allowFail: true, timeoutMs: 120_000 });
+      const add = await this._git(repo, ['worktree', 'add', wtPath, '-b', branch, `origin/${branch}`], {
+        allowFail: true,
+      });
+      if (add.ok) return { worktree: wtPath, branch, reused: false, baseBranch: devBranch };
+    }
+    await this._git(repo, ['fetch', 'origin', devBranch], { allowFail: true, timeoutMs: 120_000 });
+    const hasOriginBase = await this._git(
+      repo,
+      ['show-ref', '--verify', '--quiet', `refs/remotes/origin/${devBranch}`],
+      { allowFail: true },
+    );
+    const startRef = hasOriginBase.ok ? `origin/${devBranch}` : devBranch;
+    try {
+      await this._git(repo, ['worktree', 'add', wtPath, '-b', branch, startRef]);
+    } catch (error) {
+      // last chance: local base branch (offline)
+      if (startRef !== devBranch) {
+        await this._git(repo, ['worktree', 'add', wtPath, '-b', branch, devBranch]);
+      } else {
+        throw error;
+      }
+    }
+    return { worktree: wtPath, branch, reused: false, baseBranch: devBranch };
+  }
+
+  async head(worktree) {
+    const res = await this._git(worktree, ['rev-parse', 'HEAD']);
+    return res.stdout.trim();
+  }
+
+  async commitInfo(worktree) {
+    const res = await this._git(worktree, ['log', '-1', '--format=%H%x1f%s%x1f%B']);
+    const parts = res.stdout.split('\x1f');
+    return {
+      hash: (parts[0] ?? '').trim(),
+      subject: (parts[1] ?? '').trim(),
+      body: (parts.slice(2).join('\x1f') ?? '').trim(),
+    };
+  }
+
+  async status(worktree) {
+    const porcelain = await this._git(worktree, ['status', '--porcelain']);
+    let diffStat;
+    try {
+      diffStat = (await this._git(worktree, ['diff', '--stat'])).stdout.trim();
+    } catch {
+      diffStat = '';
+    }
+    return { dirty: porcelain.stdout.trim().length > 0, porcelain: porcelain.stdout.trim(), diffStat };
+  }
+
+  async currentBranch(worktree) {
+    const res = await this._git(worktree, ['rev-parse', '--abbrev-ref', 'HEAD'], { allowFail: true });
+    return res.ok ? res.stdout.trim() : '';
+  }
+
+  async diffAgainst(worktree, ref) {
+    const res = await this._git(worktree, ['diff', '--stat', `${ref}...HEAD`], { allowFail: true });
+    return res.ok ? res.stdout.trim() : '';
+  }
+
+  /* ------------------------------------------------------------------ write actions */
+
+  async amendCommit({ worktree, project, subject, body }) {
+    this.assertWorktreeCwd(worktree, project);
+    if (!subject || !String(subject).trim()) throw new GitError('amend 需要提交标题', { code: 'git_invalid_args' });
+    const message = String(body ?? '').trim();
+    const args = ['-C', worktree, 'commit', '--amend', '-m', String(subject).trim()];
+    if (message) args.push('-m', message);
+    await this._run(args, { cwd: worktree });
+    return this.commitInfo(worktree);
+  }
+
+  async commitAll({ worktree, project, subject, body }) {
+    this.assertWorktreeCwd(worktree, project);
+    await this._git(worktree, ['add', '-A']);
+    const args = ['-C', worktree, 'commit', '-m', String(subject).trim()];
+    if (body && String(body).trim()) args.push('-m', String(body).trim());
+    await this._run(args, { cwd: worktree });
+    return this.commitInfo(worktree);
+  }
+
+  async push({ worktree, project, branch }) {
+    this.assertWorktreeCwd(worktree, project);
+    await this._git(worktree, ['push', '-u', 'origin', branch], { timeoutMs: 180_000 });
+    return true;
+  }
+
+  /**
+   * Create/reuse the local acceptance integration branch (never pushed — D7 revised).
+   * @returns {Promise<{worktree:string, branch:string, reused:boolean}>}
+   */
+  async ensureAcceptanceWorktree({ project, requirement, date }) {
+    const repo = project.path;
+    const branch = `fix/${date}_id_${requirement.workItemId}`;
+    const devBranch = requirement.developmentBranch || project.defaultBranch || 'main';
+    const accPath = this.acceptanceWorktreePath(project, date, requirement.workItemId);
+    if (await this._dirExists(accPath)) {
+      if (await this._isWorktreeAt(accPath)) return { worktree: accPath, branch, reused: true };
+      throw new GitError(`验收分支 worktree 路径已存在但不是有效 worktree：${accPath}`, {
+        code: 'worktree_invalid',
+        cwd: accPath,
+      });
+    }
+    await this._git(repo, ['worktree', 'prune'], { allowFail: true });
+    if (await this._branchExistsLocal(repo, branch)) {
+      await this._git(repo, ['worktree', 'add', accPath, branch]);
+      return { worktree: accPath, branch, reused: false };
+    }
+    await this._git(repo, ['fetch', 'origin', devBranch], { allowFail: true, timeoutMs: 120_000 });
+    const hasOriginBase = await this._git(
+      repo,
+      ['show-ref', '--verify', '--quiet', `refs/remotes/origin/${devBranch}`],
+      { allowFail: true },
+    );
+    const startRef = hasOriginBase.ok ? `origin/${devBranch}` : devBranch;
+    try {
+      await this._git(repo, ['worktree', 'add', accPath, '-b', branch, startRef]);
+    } catch (error) {
+      if (startRef !== devBranch) await this._git(repo, ['worktree', 'add', accPath, '-b', branch, devBranch]);
+      else throw error;
+    }
+    return { worktree: accPath, branch, reused: false };
+  }
+
+  /**
+   * `git merge --no-ff <bugBranch>` inside the acceptance worktree. On conflict the merge is
+   * aborted and `{merged:false, conflict:true}` is returned so the run can continue with the
+   * remaining bugs (FR-651).
+   */
+  async mergeIntoAcceptance({ project, acceptance, bugBranch, bugId, requirementId }) {
+    this.assertWorktreeCwd(acceptance.worktree, project);
+    const subject = `merge(acceptance): 合入 fix/bug-${bugId}[${requirementId}]`;
+    const trailer = 'Co-Authored-By: Claude Opus 4.7 <noreply@anthropic.com>';
+    const res = await this._git(acceptance.worktree, ['merge', '--no-ff', bugBranch, '-m', subject, '-m', trailer], {
+      allowFail: true,
+      timeoutMs: 180_000,
+    });
+    if (res.ok) return { merged: true, conflict: false, message: res.stdout.trim() };
+    await this._git(acceptance.worktree, ['merge', '--abort'], { allowFail: true });
+    return {
+      merged: false,
+      conflict: true,
+      message: (res.stderr || res.stdout || 'merge 冲突').trim().split('\n').slice(-3).join(' ').slice(0, 400),
+    };
+  }
+
+  /** Remove a worktree (branch is kept). Tries a clean remove, then force; always prunes. */
+  async cleanupWorktree({ project, worktree }) {
+    const resolved = path.resolve(String(worktree ?? ''));
+    this.assertWorktreeCwd(resolved, project);
+    const exists = await this._dirExists(resolved);
+    let ok = true;
+    let message = 'worktree 已清理，分支保留。';
+    if (exists) {
+      let res = await this._git(project.path, ['worktree', 'remove', resolved], {
+        allowFail: true,
+        timeoutMs: 120_000,
+      });
+      if (!res.ok) {
+        res = await this._git(project.path, ['worktree', 'remove', '--force', resolved], {
+          allowFail: true,
+          timeoutMs: 120_000,
+        });
+      }
+      if (!res.ok) {
+        ok = false;
+        message = `git worktree remove 失败：${(res.stderr || res.stdout || '').trim().split('\n').slice(-2).join(' ').slice(0, 300)}`;
+      }
+    }
+    await this._git(project.path, ['worktree', 'prune'], { allowFail: true });
+    return { ok, message };
+  }
+
+  async listWorktrees(projectPath) {
+    const res = await this._git(projectPath, ['worktree', 'list', '--porcelain'], { allowFail: true });
+    if (!res.ok) return [];
+    const entries = [];
+    let current = null;
+    for (const line of res.stdout.split('\n')) {
+      if (line.startsWith('worktree ')) {
+        current = { path: line.slice('worktree '.length).trim(), branch: null, head: null };
+        entries.push(current);
+      } else if (current && line.startsWith('branch '))
+        current.branch = line.slice('branch '.length).replace('refs/heads/', '');
+      else if (current && line.startsWith('HEAD ')) current.head = line.slice('HEAD '.length).trim();
+    }
+    return entries;
+  }
+}
+
+export function createGitOps(options = {}) {
+  return new GitOps(options);
+}
+
+export { samePath, isInside };

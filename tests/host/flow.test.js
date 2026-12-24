@@ -1,0 +1,385 @@
+// @vitest-environment node
+import { describe, expect, it } from 'vitest';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { createTestHost, makeDefect, waitUntil } from './helpers.js';
+
+async function hostWithDefects(defects = []) {
+  const h = await createTestHost();
+  h.feishu.defects = defects;
+  return h;
+}
+
+describe('待修复池 → 单 bug 手动诊治 → 验收闭环', () => {
+  it('refreshPending 只建池不建 run；startManualFix 幂等；修复后写日志/MR/验收分支；accept 写回日志并流转飞书；cleanup 需 accepted + merged', async () => {
+    const h = await hostWithDefects([makeDefect('9001'), makeDefect('9002')]);
+    const reqId = h.requirement.id;
+    const before = h.service.getSnapshot().runs.length;
+    const refreshed = await h.service.refreshPending(reqId);
+    expect(before).toBe(0);
+    expect(h.service.getSnapshot().runs.length).toBe(0); // refresh never creates a run
+    expect(refreshed.pending.map((b) => b.bugId)).toEqual(['9001', '9002']);
+    expect(refreshed.skipped).toBe(0);
+    const snap = h.service.getSnapshot();
+    expect(snap.pendingPool[reqId]).toHaveLength(2);
+    expect(snap.pendingSyncedAt[reqId]).toBe(refreshed.syncedAt);
+    expect(snap.requirements.find((r) => r.id === reqId).pendingDefectCount).toBe(2);
+
+    const bugKey = `${h.project.id}:9001`;
+    const first = await h.service.startManualFix(bugKey);
+    expect(first.runKey).toMatch(/#manual-1$/);
+    expect(first.status).toBe('queued');
+    // idempotent while in flight: same bug returns the existing run, no new run
+    const second = await h.service.startManualFix(bugKey);
+    expect(second.reusedRunKey).toBe(first.runKey);
+    expect(second.runKey).toBe(first.runKey);
+    expect(h.service.getSnapshot().runs.filter((r) => r.runKey === first.runKey)).toHaveLength(1);
+
+    await h.service.runner.waitForIdle();
+
+    const bug = await h.service.getBug(bugKey);
+    expect(bug.status).toBe('completed');
+    expect(bug.acceptanceStatus).toBeNull();
+    expect(bug.branch).toBe('fix/bug-9001');
+    expect(bug.worktree).toContain('wt-bug-9001');
+    expect(bug.sessionId).toBe('fake-session-1');
+    expect(bug.commit).toMatch(/\[712374811\]$/);
+    expect(bug.commitHash).toBeTruthy();
+    expect(bug.mr.url).toContain('/mr/1');
+    expect(bug.selfCheck).toEqual({ rounds: 1, passed: true, residual: [] });
+    expect(bug.fixSummary).toContain('现象');
+    expect(bug.acceptanceBranch).toBeTruthy();
+
+    const run = await h.service.getRun(first.runKey);
+    expect(run.trigger).toBe('manual');
+    expect(run.status).toBe('ready_for_acceptance');
+    expect(run.counts).toMatchObject({
+      fixed: 1,
+      awaitingAcceptance: 1,
+      notCompleted: 0,
+      accepted: 0,
+      totalFetched: 1,
+    });
+    expect(run.acceptanceBranch).toMatch(/^fix\/\d{4}-\d{2}-\d{2}_id_712374811$/);
+    expect(run.mergeSkipped).toEqual([]);
+    expect(run.logDir).toBe(`.doctor-log/${run.date}_id_712374811/`);
+    expect(h.notifications.length).toBeGreaterThanOrEqual(1);
+    expect(h.review.calls).toHaveLength(1);
+    expect(h.review.calls[0].requirement.developmentBranch).toBe('main');
+    expect(h.git.calls.some(([name]) => name === 'mergeIntoAcceptance')).toBe(true);
+
+    // log written in completed bucket with the documented schema
+    const logPath = path.join(h.repoDir, run.logDir, 'completed', 'bug_id_9001.json');
+    const log = JSON.parse(await fs.readFile(logPath, 'utf8'));
+    expect(log.schemaVersion).toBe(1);
+    expect(log.bug_id).toBe('9001');
+    expect(log.requirement_id).toBe('712374811');
+    expect(log.status).toBe('completed');
+    expect(log.acceptance_status).toBeNull();
+    expect(log.commit).toContain('[712374811]');
+    expect(log.mr.url).toContain('/mr/1');
+    expect(log.self_check.passed).toBe(true);
+
+    // readDoctorLog: file + directory view
+    const fileView = await h.service.readDoctorLog(h.project.id, `${run.logDir}completed/bug_id_9001.json`);
+    expect(fileView.format).toBe('json');
+    expect(JSON.parse(fileView.content).bug_id).toBe('9001');
+    const dirView = await h.service.readDoctorLog(h.project.id, run.logDir);
+    expect(dirView.isDirectory).toBe(true);
+    expect(dirView.entries.some((e) => e.kind === 'file' && e.path.endsWith('completed/bug_id_9001.json'))).toBe(true);
+    await expect(h.service.readDoctorLog(h.project.id, '.doctor-log/../../package.json')).rejects.toMatchObject({
+      code: 'invalid_path',
+    });
+
+    // pending pool no longer contains the fixed bug
+    expect(h.service.getSnapshot().pendingPool[reqId].some((b) => b.bugId === '9001')).toBe(false);
+
+    // accept: log → feishu transition (best effort) → counts
+    h.feishu.calls.length = 0;
+    const accepted = await h.service.accept(bugKey);
+    expect(accepted.bug.acceptanceStatus).toBe('accepted');
+    expect(accepted.bug.acceptedAt).toBeTruthy();
+    expect(accepted.transition.ok).toBe(true);
+    expect(accepted.transition.to).toBe('待验证');
+    const transCall = h.feishu.calls.find(([name]) => name === 'transitionBug');
+    expect(transCall).toBeTruthy();
+    expect(transCall[1]).toMatchObject({ projectKey: h.requirement.projectKey, bugId: '9001' });
+    expect(transCall[1].targets).toEqual(['处理中', '待验证']);
+
+    const logAccepted = JSON.parse(await fs.readFile(logPath, 'utf8'));
+    expect(logAccepted.acceptance_status).toBe('accepted');
+    expect(logAccepted.accepted_at).toBeTruthy();
+    expect(logAccepted.feishu_state.to).toBe('待验证');
+    const runAfterAccept = await h.service.getRun(first.runKey);
+    expect(runAfterAccept.status).toBe('completed');
+    expect(runAfterAccept.counts).toMatchObject({ accepted: 1, awaitingAcceptance: 0 });
+
+    // cleanup requires accepted + MR merged
+    const blocked = await h.service.cleanupWorktree(bugKey);
+    expect(blocked.ok).toBe(false);
+    expect(blocked.message).toContain('MR/PR 尚未合并');
+    await h.service.registry.mutate((state) => {
+      const b = state.bugs.find((x) => x.bugKey === bugKey);
+      b.mr = { ...b.mr, merged: true };
+    });
+    const cleaned = await h.service.cleanupWorktree(bugKey);
+    expect(cleaned.ok).toBe(true);
+    expect(h.git.calls.some(([name]) => name === 'cleanupWorktree')).toBe(true);
+    expect((await h.service.getBug(bugKey)).worktree).toBeNull();
+    expect(
+      h.service
+        .getSnapshot()
+        .bugs.find((b) => b.bugKey === bugKey)
+        .phases.some((p) => p.title === '清理 worktree'),
+    ).toBe(true);
+  });
+
+  it('accept 时飞书流转失败不会回滚本地验收；再次 accept 会重试流转', async () => {
+    const h = await hostWithDefects([makeDefect('9101')]);
+    await h.service.refreshPending(h.requirement.id);
+    const bugKey = `${h.project.id}:9101`;
+    await h.service.startManualFix(bugKey);
+    await h.service.runner.waitForIdle();
+    h.feishu.transitionError = new Error('飞书接口暂时不可用');
+    const first = await h.service.accept(bugKey);
+    expect(first.bug.acceptanceStatus).toBe('accepted'); // local acceptance kept
+    expect(first.transition.ok).toBe(false);
+    expect(first.bug.feishuState.failed).toBe(true);
+    expect(first.bug.feishuState.attempts).toBe(1);
+    const log = await h.service.logstore.findLatest(h.repoDir, '9101');
+    expect(log.doc.acceptance_status).toBe('accepted');
+    expect(log.doc.feishu_state.failed).toBe(true);
+
+    h.feishu.transitionError = null;
+    const retry = await h.service.accept(bugKey);
+    expect(retry.transition.ok).toBe(true);
+    expect(retry.bug.feishuState.failed).toBe(false);
+    expect(retry.bug.feishuState.attempts).toBe(2);
+    expect(retry.bug.acceptanceStatus).toBe('accepted');
+  });
+
+  it('reject → 立即返工（复用 worktree），返工成功后 acceptance 清空、rework_count=1、旧 run 计数回落', async () => {
+    const h = await hostWithDefects([makeDefect('9002')]);
+    await h.service.refreshPending(h.requirement.id);
+    const bugKey = `${h.project.id}:9002`;
+    const first = await h.service.startManualFix(bugKey);
+    await h.service.runner.waitForIdle();
+    const before = await h.service.getBug(bugKey);
+    expect(before.status).toBe('completed');
+
+    const rejected = await h.service.reject(bugKey, '按钮颜色仍然不对');
+    expect(rejected.acceptanceStatus).toBe('rejected');
+    expect(rejected.acceptanceFeedback).toBe('按钮颜色仍然不对');
+    expect(rejected.reworkCount).toBe(1);
+    expect(rejected.status).toBe('queued');
+    expect(rejected.runKey).not.toBe(first.runKey);
+    expect(rejected.runKey).toMatch(/#manual-2$/);
+    const oldRunAfterReject = await h.service.getRun(first.runKey);
+    expect(oldRunAfterReject.counts.awaitingAcceptance).toBe(0);
+
+    await h.service.runner.waitForIdle();
+    const after = await h.service.getBug(bugKey);
+    expect(after.status).toBe('completed');
+    expect(after.acceptanceStatus).toBeNull();
+    expect(after.acceptanceFeedback).toBeNull();
+    expect(after.reworkCount).toBe(1);
+    expect(after.commitHash).not.toBe(before.commitHash);
+    const reworkRun = await h.service.getRun(rejected.runKey);
+    expect(reworkRun.trigger).toBe('rework');
+    expect(reworkRun.status).toBe('ready_for_acceptance');
+    expect(reworkRun.counts.fixed).toBe(1);
+
+    const ensures = h.git.calls.filter(([name]) => name === 'ensureWorktree').map(([, v]) => v);
+    expect(ensures).toHaveLength(2);
+    expect(ensures[1].reused).toBe(true);
+    expect(ensures[1].worktree).toBe(ensures[0].worktree);
+    // the rework prompt carries the acceptance feedback and the rework template
+    const reworkPrompt = h.driver.state.calls[h.driver.state.calls.length - 1].prompt;
+    expect(reworkPrompt).toContain('按钮颜色仍然不对');
+    expect(reworkPrompt).toContain('返工');
+    // latest log: completed, acceptance null, rework_count 1
+    const latest = await h.service.logstore.findLatest(h.repoDir, '9002');
+    expect(latest.doc.status).toBe('completed');
+    expect(latest.doc.acceptance_status).toBeNull();
+    expect(latest.doc.rework_count).toBe(1);
+  });
+
+  it('not_completed → addSupplement → 返工成功', async () => {
+    const h = await hostWithDefects([makeDefect('9003')]);
+    await h.service.refreshPending(h.requirement.id);
+    const bugKey = `${h.project.id}:9003`;
+    h.driver.setScript({ outcome: 'not_completed', reasonCode: 'cannot_reproduce', reason: '按步骤在本地未能复现' });
+    const first = await h.service.startManualFix(bugKey);
+    await h.service.runner.waitForIdle();
+    let bug = await h.service.getBug(bugKey);
+    expect(bug.status).toBe('not_completed');
+    expect(bug.reasonCode).toBe('cannot_reproduce');
+    expect(bug.reason).toContain('未能复现');
+    const failedRun = await h.service.getRun(first.runKey);
+    expect(failedRun.status).toBe('failed');
+    expect(failedRun.counts.notCompleted).toBe(1);
+    const ncLogPath = path.join(h.repoDir, failedRun.logDir, 'not-completed', 'bug_id_9003.json');
+    const ncLog = JSON.parse(await fs.readFile(ncLogPath, 'utf8'));
+    expect(ncLog.status).toBe('not_completed');
+    expect(ncLog.reason_code).toBe('cannot_reproduce');
+
+    h.driver.setScript({});
+    const supplemented = await h.service.addSupplement(bugKey, '补充：先切换到详情页再点导出');
+    expect(supplemented.supplementNote).toContain('先切换到详情页');
+    expect(supplemented.reworkCount).toBe(1);
+    expect(supplemented.status).toBe('queued');
+    // the log remains not_completed until the new run completes
+    const midLog = await h.service.logstore.findLatest(h.repoDir, '9003');
+    expect(midLog.doc.status).toBe('not_completed');
+    expect(midLog.doc.supplement_note).toContain('先切换到详情页');
+
+    await h.service.runner.waitForIdle();
+    bug = await h.service.getBug(bugKey);
+    expect(bug.status).toBe('completed');
+    expect(bug.reworkCount).toBe(1);
+    const reworkRun = await h.service.getRun(bug.runKey);
+    expect(reworkRun.trigger).toBe('manual');
+    expect(reworkRun.status).toBe('ready_for_acceptance');
+    const prompt = h.driver.state.calls[h.driver.state.calls.length - 1].prompt;
+    expect(prompt).toContain('补充：先切换到详情页');
+    const finalLog = await h.service.logstore.findLatest(h.repoDir, '9003');
+    expect(finalLog.doc.status).toBe('completed');
+    expect(finalLog.doc.acceptance_status).toBeNull();
+    expect(finalLog.doc.rework_count).toBe(1);
+  });
+});
+
+describe('gate failure & pipeline failure branches', () => {
+  it('Trellis 门禁失败：整轮 gate_failed，bug 写 not-completed（trellis_missing），不建 worktree/不启动会话', async () => {
+    const trellisResult = {
+      ok: false,
+      version: null,
+      versionMatches: false,
+      warnings: [],
+      missing: ['未找到 .trellis/ 目录（Trellis 尚未初始化）'],
+      checks: {},
+    };
+    const h = await createTestHost({ trellisResult });
+    h.feishu.defects = [makeDefect('9201'), makeDefect('9202')];
+    const refreshed = await h.service.refreshPending(h.requirement.id);
+    expect(refreshed.pending).toHaveLength(2);
+    const bugKey = `${h.project.id}:9201`;
+    const started = await h.service.startManualFix(bugKey);
+    await h.service.runner.waitForIdle();
+    const bug = await h.service.getBug(bugKey);
+    expect(bug.status).toBe('not_completed');
+    expect(bug.reasonCode).toBe('trellis_missing');
+    expect(bug.worktree).toBeNull();
+    expect(h.driver.state.calls).toHaveLength(0);
+    expect(h.git.calls.some(([name]) => name === 'ensureWorktree')).toBe(false);
+    const run = await h.service.getRun(started.runKey);
+    expect(run.status).toBe('gate_failed');
+    expect(run.gateError.code).toBe('trellis_missing');
+    expect(run.gateError.logPath).toBe(run.logDir);
+    const logPath = path.join(h.repoDir, run.logDir, 'not-completed', 'bug_id_9201.json');
+    const log = JSON.parse(await fs.readFile(logPath, 'utf8'));
+    expect(log.status).toBe('not_completed');
+    expect(log.reason_code).toBe('trellis_missing');
+  });
+
+  it('推送持续失败（重试 2 次后）→ not_completed mr_push_failed，保留本地 commit；日志落 not-completed', async () => {
+    const h = await hostWithDefects([makeDefect('9301')]);
+    await h.service.refreshPending(h.requirement.id);
+    h.git.failPush = 3;
+    const bugKey = `${h.project.id}:9301`;
+    const started = await h.service.startManualFix(bugKey);
+    await h.service.runner.waitForIdle();
+    const bug = await h.service.getBug(bugKey);
+    expect(bug.status).toBe('not_completed');
+    expect(bug.reasonCode).toBe('mr_push_failed');
+    expect(bug.worktree).toBeTruthy();
+    expect(bug.commitHash).toBeTruthy();
+    expect(bug.mr).toBeNull();
+    const pushCalls = h.git.calls.filter(([name]) => name === 'push');
+    expect(pushCalls).toHaveLength(3); // 1 + 2 retries
+    const run = await h.service.getRun(started.runKey);
+    expect(run.status).toBe('failed');
+    expect(run.counts.notCompleted).toBe(1);
+    const log = await h.service.logstore.findLatest(h.repoDir, '9301');
+    expect(log.bucket).toBe('not-completed');
+    expect(log.doc.reason_code).toBe('mr_push_failed');
+  });
+
+  it('提交信息不合规时自动 amend 补齐：[需求id] + Co-Authored-By 尾注', async () => {
+    const h = await hostWithDefects([makeDefect('9401')]);
+    await h.service.refreshPending(h.requirement.id);
+    h.driver.setScript({ subject: '修复了一些问题', body: '随手备注' });
+    const bugKey = `${h.project.id}:9401`;
+    await h.service.startManualFix(bugKey);
+    await h.service.runner.waitForIdle();
+    const bug = await h.service.getBug(bugKey);
+    expect(bug.status).toBe('completed');
+    expect(bug.commit).toMatch(/^fix\([^)]+\): .+\[712374811\]$/);
+    expect(bug.commit).toContain('修复了一些问题');
+    expect(h.git.calls.some(([name]) => name === 'amendCommit')).toBe(true);
+    const info = await h.git.commitInfo(bug.worktree);
+    expect(info.body).toContain('Co-Authored-By: Claude Opus 4.7 <noreply@anthropic.com>');
+    expect(bug.selfCheck.passed).toBe(true);
+  });
+
+  it('自检未通过/超轮次 → not_completed self_check_exhausted，不进入 commit/review', async () => {
+    const h = await hostWithDefects([makeDefect('9501')]);
+    await h.service.refreshPending(h.requirement.id);
+    h.driver.setScript({ selfCheck: { rounds: 4, passed: false, residual: ['边界条件没处理'] } });
+    const bugKey = `${h.project.id}:9501`;
+    await h.service.startManualFix(bugKey);
+    await h.service.runner.waitForIdle();
+    const bug = await h.service.getBug(bugKey);
+    expect(bug.status).toBe('not_completed');
+    expect(bug.reasonCode).toBe('self_check_exhausted');
+    expect(bug.reason).toContain('边界条件没处理');
+    expect(h.review.calls).toHaveLength(0);
+    expect(h.git.calls.some(([name]) => name === 'push')).toBe(false);
+  });
+
+  it('修复会话未产生任何提交 → not_completed（不会创建 MR 或验收分支）', async () => {
+    const h = await hostWithDefects([makeDefect('9601')]);
+    await h.service.refreshPending(h.requirement.id);
+    h.driver.setScript({ commit: false });
+    const bugKey = `${h.project.id}:9601`;
+    const started = await h.service.startManualFix(bugKey);
+    await h.service.runner.waitForIdle();
+    const bug = await h.service.getBug(bugKey);
+    expect(bug.status).toBe('not_completed');
+    expect(bug.reasonCode).toBe('other');
+    expect(bug.reason).toContain('提交');
+    expect(h.review.calls).toHaveLength(0);
+    const run = await h.service.getRun(started.runKey);
+    expect(run.acceptanceBranch).toBeNull();
+    expect(run.status).toBe('failed');
+  });
+
+  it('abortFix：等待中的会话被取消，bug=interrupted；不覆盖为 completed', async () => {
+    const h = await hostWithDefects([makeDefect('9701')]);
+    await h.service.refreshPending(h.requirement.id);
+    let release;
+    const gate = new Promise((resolve) => {
+      release = resolve;
+    });
+    h.driver.state.blocker = async () => {
+      await gate;
+    };
+    const bugKey = `${h.project.id}:9701`;
+    const started = await h.service.startManualFix(bugKey);
+    await waitUntil(() => h.driver.state.calls.length === 1);
+    await h.service.abortFix(bugKey);
+    release();
+    await h.service.runner.waitForIdle();
+    const bug = await h.service.getBug(bugKey);
+    expect(bug.status).toBe('interrupted');
+    expect(bug.acceptanceStatus).toBeNull();
+    expect(bug.reasonCode).toBe('other');
+    expect(bug.reason).toContain('用户终止');
+    expect(h.driver.state.cancels.length).toBe(1);
+    const run = await h.service.getRun(started.runKey);
+    expect(run.status).toBe('failed');
+    const log = await h.service.logstore.findLatest(h.repoDir, '9701');
+    expect(log.bucket).toBe('not-completed');
+    expect(log.doc.status).toBe('not_completed');
+  });
+});
