@@ -252,6 +252,14 @@ test.describe('P6 · 设置', () => {
     });
     expect(Math.abs(feishuIconAlign.iconCy! - feishuIconAlign.labelCy!)).toBeLessThanOrEqual(1);
     await feishuButton.click();
+    // The success toast auto-dismisses after 5s. Assert it immediately after the click: on the
+    // slower Linux CI runner the layout assertions below can take longer than that, so checking
+    // it at the end of them races the toast's own timer (it passed locally, failed on CI).
+    const toastRegion = page.getByRole('region', { name: 'Notifications' });
+    await expect(page.locator('[data-slot="toast-title"]').first()).toBeVisible();
+    const toastBox = await toastRegion.boundingBox();
+    expect(toastBox!.y).toBeGreaterThanOrEqual(64);
+
     const feishuResult = page.getByTestId('feishu-verify-result');
     await expect(feishuResult).toContainText('连接成功');
     expect(await layout(feishuButton)).toEqual(beforeFeishuLayout);
@@ -275,11 +283,6 @@ test.describe('P6 · 设置', () => {
     // Right-side button → the result hangs from the right (icon on the right, text ends at button edge).
     expect(feishuResultIcon.flexDirection).toBe('row-reverse');
     expect(Math.abs(feishuResultIcon.iconCy! - feishuResultIcon.textCy!)).toBeLessThanOrEqual(1);
-
-    const toastRegion = page.getByRole('region', { name: 'Notifications' });
-    await expect(page.locator('[data-slot="toast-title"]').first()).toBeVisible();
-    const toastBox = await toastRegion.boundingBox();
-    expect(toastBox!.y).toBeGreaterThanOrEqual(64);
 
     const codeupButton = page.getByTestId('verify-codeup');
     const githubButton = page.getByTestId('verify-github');
