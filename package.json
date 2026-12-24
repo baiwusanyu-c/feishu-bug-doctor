@@ -1,7 +1,6 @@
 {
-  "name": "@local/feishu-bug-doctor",
+  "name": "feishu-bug-doctor",
   "version": "0.0.1-rc.1",
-  "private": true,
   "description": "飞书项目缺陷夜间自动诊治、次日验收的 DSH 插件：Host 调度与流水线 + React 19 / Liquid Glass 工作台。",
   "type": "module",
   "license": "MIT",
@@ -21,14 +20,33 @@
   "files": [
     "index.js",
     "cordis.patch.yml",
-    "dist",
+    "dist/client.js",
     "locale/*.json",
-    "docs",
     "icon.svg",
-    "src/host",
-    "src/shared",
-    "src/client/styles"
+    "src/host"
   ],
+  "keywords": [
+    "dsh-plugin",
+    "deepseek-harness",
+    "dsh",
+    "feishu",
+    "meego",
+    "bug-fix",
+    "workflow"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/baiwusanyu-c/feishu-bug-doctor.git"
+  },
+  "homepage": "https://github.com/baiwusanyu-c/feishu-bug-doctor#readme",
+  "bugs": {
+    "url": "https://github.com/baiwusanyu-c/feishu-bug-doctor/issues"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true,
+    "registry": "https://registry.npmjs.org/"
+  },
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"
@@ -64,8 +82,21 @@
     "gate:commit": "pnpm run lint && pnpm run typecheck && pnpm run test:unit",
     "commit:check": "node scripts/check-commit-message.mjs",
     "verify": "pnpm run gate && pnpm run test:e2e",
-    "hooks:install": "simple-git-hooks",
-    "prepare": "simple-git-hooks"
+    "hooks:install": "node scripts/install-git-hooks.mjs",
+    "prepare": "node scripts/install-git-hooks.mjs",
+    "prepack": "pnpm run build:client",
+    "pack:verify": "node scripts/verify-package.mjs",
+    "release": "bumpp",
+    "release:rc": "bumpp --release prerelease",
+    "release:patch": "bumpp --release patch",
+    "release:minor": "bumpp --release minor",
+    "release:major": "bumpp --release major",
+    "release:verify": "node scripts/release-verify.mjs",
+    "changelog": "node scripts/changelog.mjs",
+    "deps:check": "taze",
+    "deps:update": "taze major -w",
+    "dsh:market:check": "node scripts/dsh-market.mjs status",
+    "dsh:market:submit": "node scripts/dsh-market.mjs submit"
   },
   "lint-staged": {
     "*.{ts,tsx,js,mjs,cjs}": [
@@ -98,6 +129,7 @@
     "@ui-sdk/core": "0.1.0-beta.13",
     "@ui-sdk/react": "0.1.0-beta.13",
     "@vitejs/plugin-react": "6.4.0",
+    "bumpp": "12.3.0",
     "eslint": "10.17.0",
     "eslint-plugin-jsx-a11y": "6.10.2",
     "eslint-plugin-react-hooks": "7.1.1",
@@ -110,13 +142,16 @@
     "prettier": "3.10.3",
     "react": "19.3.1",
     "react-dom": "19.3.1",
+    "semver": "7.8.6",
     "simple-git-hooks": "2.13.1",
     "storybook": "11.1.0",
     "tailwindcss": "4.3.5",
+    "taze": "21.4.0",
     "three": "0.188.0",
     "typescript": "5.9.3",
     "typescript-eslint": "8.77.0",
     "vite": "8.4.5",
-    "vitest": "5.1.2"
+    "vitest": "5.1.2",
+    "yaml": "2.9.1"
   }
 }

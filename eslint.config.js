@@ -18,6 +18,7 @@ export default tseslint.config(
       'test-results/**',
       'coverage/**',
       '.artideck/**',
+      '.worktrees/**',
       // Copied verbatim from bilalgursen/liquid-glass (MIT); the engine/shader must not be edited.
       'src/client/components/liquid-glass/**',
     ],

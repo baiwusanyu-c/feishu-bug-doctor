@@ -1,0 +1,251 @@
+name: Release
+
+# Triggered by the tag that `pnpm release` (bumpp) pushes:
+#   bump package.json -> commit -> tag v<version> -> push -> this workflow.
+# Order: tests -> preflight -> build/pack -> npm publish -> changelog + GitHub Release,
+#        dsh-market catalog sync, and a real `dsh plugin add` smoke install.
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  test:
+    name: Tests
+    uses: ./.github/workflows/test.yml
+
+  preflight:
+    name: Release preflight
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.verify.outputs.version }}
+      tag: ${{ steps.verify.outputs.tag }}
+      prerelease: ${{ steps.verify.outputs.prerelease }}
+      npm_tag: ${{ steps.verify.outputs.npm_tag }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v6
+        with:
+          cache: true
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Verify tag matches package.json and is on main
+        id: verify
+        run: |
+          git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
+          node scripts/release-verify.mjs --tag "${GITHUB_REF_NAME}" --require-main --github-output
+
+  pack:
+    name: Build and verify npm tarball
+    needs: [test, preflight]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with:
+          cache: true
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Build client, pack and validate the tarball
+        run: pnpm run pack:verify
+      - name: Upload npm tarball and checksum
+        uses: actions/upload-artifact@v7
+        with:
+          name: npm-package
+          path: |
+            dist/*.tgz
+            dist/*.sha256
+          if-no-files-found: error
+          retention-days: 14
+
+  publish-npm:
+    name: Publish to npm
+    needs: [preflight, pack]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write # npm provenance + OIDC trusted publishing
+    steps:
+      - uses: actions/checkout@v7
+      # No dependency cache in the publishing job: it carries npm publish credentials.
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Publish feishu-bug-doctor
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          VERSION: ${{ needs.preflight.outputs.version }}
+        run: |
+          set -euo pipefail
+          if npm view "feishu-bug-doctor@${VERSION}" version >/dev/null 2>&1; then
+            echo "feishu-bug-doctor@${VERSION} is already on npm — skipping publish (re-run safe)."
+            exit 0
+          fi
+          pnpm publish --no-git-checks --access public --provenance --tag "${{ needs.preflight.outputs.npm_tag }}"
+      - name: Wait until the published version resolves on the registry
+        env:
+          VERSION: ${{ needs.preflight.outputs.version }}
+        run: |
+          for attempt in 1 2 3 4 5 6; do
+            if npm view "feishu-bug-doctor@${VERSION}" version; then
+              exit 0
+            fi
+            echo "registry not ready yet (attempt ${attempt}/6); retrying in 15s..."
+            sleep 15
+          done
+          echo "feishu-bug-doctor@${VERSION} did not appear on the npm registry" >&2
+          exit 1
+
+  verify-dsh-install:
+    name: Verify dsh plugin install
+    needs: [preflight, publish-npm]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Install the DSH CLI
+        run: npm install --global @deepseek-ai/dsh@0.3.0-rc.4
+      - name: Install feishu-bug-doctor from npm into a throwaway profile
+        env:
+          VERSION: ${{ needs.preflight.outputs.version }}
+        run: |
+          set -euo pipefail
+          export DSH_HOME="${RUNNER_TEMP}/dsh-home"
+          for attempt in 1 2 3 4 5 6; do
+            if dsh plugin --profile release-smoke add "feishu-bug-doctor@${VERSION}"; then
+              break
+            fi
+            if [ "${attempt}" = "6" ]; then
+              echo "dsh plugin add failed after retries" >&2
+              exit 1
+            fi
+            sleep 20
+          done
+          dsh --profile release-smoke --dump-config | grep -q "feishu-bug-doctor"
+          echo "dsh plugin add + composed layer verified for feishu-bug-doctor@${VERSION}"
+
+  release-notes:
+    name: Update changelog and GitHub Release
+    needs: [preflight, pack, publish-npm]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: true
+      - uses: pnpm/action-setup@v6
+        with:
+          cache: true
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - uses: actions/download-artifact@v8
+        with:
+          name: npm-package
+          path: dist
+      - name: Generate CHANGELOG.md section and release notes
+        env:
+          VERSION: ${{ needs.preflight.outputs.version }}
+          TAG: ${{ needs.preflight.outputs.tag }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
+          git switch -C changelog-release origin/main
+          node scripts/changelog.mjs --to "${TAG}" --version "${VERSION}" --write --notes "${RUNNER_TEMP}/release-notes.md"
+          pnpm exec prettier --write CHANGELOG.md "${RUNNER_TEMP}/release-notes.md"
+      - name: Commit CHANGELOG.md to main (or open a PR when main is protected)
+        env:
+          TAG: ${{ needs.preflight.outputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add CHANGELOG.md
+          if git diff --cached --quiet; then
+            echo "CHANGELOG.md is already up to date."
+            exit 0
+          fi
+          git commit -m "docs(changelog): ${TAG}"
+          if git push origin HEAD:main; then
+            echo "CHANGELOG.md pushed to main."
+          else
+            BRANCH="changelog/${TAG}"
+            git push --force origin "HEAD:refs/heads/${BRANCH}"
+            if gh pr list --head "${BRANCH}" --state open --json number --jq 'length' | grep -q '^[1-9]'; then
+              echo "main is protected; the changelog PR already exists."
+            else
+              gh pr create --base main --head "${BRANCH}" --title "docs(changelog): ${TAG}" --body "Automated CHANGELOG.md update for ${TAG}."
+              echo "main is protected; opened a changelog PR instead."
+            fi
+          fi
+      - name: Create or update the GitHub Release
+        env:
+          TAG: ${{ needs.preflight.outputs.tag }}
+          PRERELEASE: ${{ needs.preflight.outputs.prerelease }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          extra=()
+          if [ "${PRERELEASE}" = "true" ]; then
+            extra+=(--prerelease)
+          fi
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release edit "${TAG}" --title "${TAG}" --notes-file "${RUNNER_TEMP}/release-notes.md"
+            gh release upload "${TAG}" dist/*.tgz dist/*.sha256 --clobber
+          else
+            gh release create "${TAG}" dist/*.tgz dist/*.sha256 --verify-tag \
+              --title "${TAG}" --notes-file "${RUNNER_TEMP}/release-notes.md" "${extra[@]}"
+          fi
+
+  dsh-market:
+    name: Sync dsh-market catalog entry
+    needs: [preflight, publish-npm]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Ensure awesome-dsh-plugin lists baiwusanyu-c/feishu-bug-doctor
+        env:
+          DSH_MARKET_TOKEN: ${{ secrets.DSH_MARKET_TOKEN }}
+        run: |
+          if [ -z "${DSH_MARKET_TOKEN}" ]; then
+            echo "::notice title=dsh-market::DSH_MARKET_TOKEN is not configured — skipping the catalog sync. Add the secret or run 'pnpm run dsh:market:submit' locally with a classic PAT (public_repo)."
+            exit 0
+          fi
+          node scripts/dsh-market.mjs submit --token "${DSH_MARKET_TOKEN}"

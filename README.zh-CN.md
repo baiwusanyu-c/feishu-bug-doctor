@@ -56,7 +56,7 @@ Bug 医生（`feishu-bug-doctor`）把本地 Git 仓库与一个飞书项目（M
 
 ## 环境要求
 
-- 能安装本地 bundle 的 **DeepSeek Harness（DSH）**；本包声明 `engines.dsh: ^0.3.0-rc.4`。
+- **DeepSeek Harness（DSH）** `0.3.0-rc.4` 或之后的 `0.3.x`；本包声明 `engines.dsh: ^0.3.0-rc.4`。
 - **Node.js** `>=22.19.0`、**pnpm** `11.5.1` 和 **Git**。
 - `PATH` 中可用的 **Python**，供 Trellis 的 `.trellis/scripts/task.py` 使用。
 - 已初始化 **Trellis** 的 Git 项目，并存在 `trellis-start` 技能视图。期望 `trellis` CLI 版本为 `0.6.17`，其他版本只给出警告。
@@ -68,14 +68,14 @@ Bug 医生（`feishu-bug-doctor`）把本地 Git 仓库与一个飞书项目（M
 
 ## 安装
 
-```bash
-git clone https://github.com/baiwusanyu-c/feishu-bug-doctor.git
-cd feishu-bug-doctor
-pnpm install
-pnpm build:client
-```
+Bug 医生已发布到 npm：[`feishu-bug-doctor`](https://www.npmjs.com/package/feishu-bug-doctor)，并收录在驱动 [dsh-market](https://github.com/dsh-market/dsh-market) 的社区插件目录中。
 
-在 DSH 中打开 **插件 → 添加插件**，选择此目录（含 `package.json` 的目录），然后从左侧导航打开 **Bug 医生**。
+- **dsh-market（DSH Desktop 推荐）：** 先安装 [dsh-market](https://github.com/dsh-market/dsh-market) 插件，打开 **插件 → 插件市场**，搜索 **Bug 医生**，点击 **安装**。
+- **DSH Desktop：** 打开 **插件 → 添加插件**，输入 `feishu-bug-doctor`，点击 **安装** 后 **立即启用**。
+- **DSH CLI：** 运行 `dsh plugin --profile web add feishu-bug-doctor`（把 `web` 换成你的 profile）。pnpm 默认会等待发布满 24 小时；想立刻试用刚发布的版本，可写明版本号：`dsh plugin --profile web add feishu-bug-doctor@0.0.1-rc.1`。
+- **从源码安装：** 克隆仓库后执行 `pnpm install && pnpm build:client`，再在 **插件 → 添加插件** 中选择该目录（含 `package.json` 的目录），或运行 `dsh plugin --profile web add .`。
+
+安装完成后，从左侧导航打开 **Bug 医生**。
 
 启动默认值定义在 [`cordis.patch.yml`](cordis.patch.yml) 和 [`src/host/config.js`](src/host/config.js) 中。默认 `dataDir` 指向作者机器上的 Windows 路径，请在首次运行前改为你这台机器上可写的路径：
 
@@ -127,11 +127,15 @@ pnpm lint
 pnpm build:client     # 生成 DSH 使用的 dist/client.js
 pnpm gate             # format:check + lint + typecheck + test + Client 与 Storybook 构建
 pnpm verify           # gate + e2e
+pnpm pack:verify      # 构建、npm pack 并校验可发布的 tarball（dist/*.tgz）
+pnpm release          # bumpp：升级版本、提交、打 tag v<version>、推送并触发 GitHub 发布
+pnpm deps:check       # taze：检查依赖更新
+pnpm changelog       # 预览上一个 tag 以来的 Conventional Commits
 ```
 
-`src/host/` 是 DSH Host 侧代码，使用纯 ESM JavaScript，包含服务契约、调度器、Runner、门禁、判定逻辑、日志存储与平台客户端。`src/client/` 是 React 19 + TypeScript 界面。`tests/` 包含 Vitest 与 Playwright 测试。`scripts/` 放置 Client bundle 构建脚本和提交信息检查脚本。
+`src/host/` 是 DSH Host 侧代码，使用纯 ESM JavaScript，包含服务契约、调度器、Runner、门禁、判定逻辑、日志存储与平台客户端。`src/client/` 是 React 19 + TypeScript 界面。`tests/` 包含 Vitest 与 Playwright 测试。`scripts/` 放置 Client bundle 构建、提交信息检查、打包校验、changelog 与 dsh-market 辅助脚本。
 
-欢迎贡献。开发流程与 PR 检查清单见 [贡献指南](CONTRIBUTING.zh-CN.md)（或 [英文版](CONTRIBUTING.md)）。
+欢迎贡献。开发流程与 PR 检查清单见 [贡献指南](CONTRIBUTING.zh-CN.md)（或 [英文版](CONTRIBUTING.md)）。版本如何发布到 npm、收录到 dsh-market，以及如何用 `dsh plugin add` 验证，见 [RELEASE.zh-CN.md](RELEASE.zh-CN.md)（[English](RELEASE.md)）。
 
 ## 致谢
 

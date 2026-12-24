@@ -12,7 +12,12 @@ export default defineConfig({
   test: {
     environment: 'jsdom',
     setupFiles: ['./tests/setup.ts'],
-    include: ['src/**/*.test.{ts,tsx}', 'tests/unit/**/*.test.{ts,tsx}', 'tests/host/**/*.test.{ts,js}'],
+    include: [
+      'src/**/*.test.{ts,tsx}',
+      'tests/unit/**/*.test.{ts,tsx}',
+      'tests/host/**/*.test.{ts,js}',
+      'tests/scripts/**/*.test.{js,mjs}',
+    ],
     css: false,
     restoreMocks: true,
     testTimeout: 20_000,

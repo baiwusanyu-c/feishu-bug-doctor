@@ -1,6 +1,6 @@
 - insert:
     - id: feishu-bug-doctor
-      name: '@local/feishu-bug-doctor'
+      name: 'feishu-bug-doctor'
       config:
         dataDir: 'D:/dsh-default-workspace/feishu-bug-doctor'
         concurrency: 5

@@ -21,20 +21,24 @@ cd feishu-bug-doctor
 pnpm install
 ```
 
-`pnpm install` 会执行 `prepare` 脚本并安装 `simple-git-hooks` 钩子。如果钩子没有生效，请运行 `pnpm run hooks:install`。
+`pnpm install` 会执行 `prepare` 脚本并安装 `simple-git-hooks` 钩子。如果钩子没有生效，请运行 `pnpm run hooks:install`。在 linked Git worktree 中安装钩子会被跳过：Git 与主 checkout 共享同一份 hooks 目录。
 
-| 命令                                | 作用                                                                        |
-| ----------------------------------- | --------------------------------------------------------------------------- |
-| `pnpm dev`                          | 在 `http://127.0.0.1:4173` 启动使用模拟数据的独立 UI 预览，不会触碰真实项目 |
-| `pnpm storybook`                    | 在 `http://127.0.0.1:6006` 启动组件故事                                     |
-| `pnpm test`                         | Vitest：Host 与单元测试                                                     |
-| `pnpm test:e2e`                     | Playwright 端到端界面测试；会自动启动预览服务器                             |
-| `pnpm lint`                         | ESLint                                                                      |
-| `pnpm typecheck`                    | TypeScript 类型检查，不产出文件                                             |
-| `pnpm format` / `pnpm format:check` | 使用 Prettier 格式化 / 检查格式                                             |
-| `pnpm build:client`                 | 生成由 DSH 加载的 Client bundle `dist/client.js`                            |
-| `pnpm gate`                         | 依次执行 format:check、lint、typecheck、测试，以及 Client 与 Storybook 构建 |
-| `pnpm verify`                       | 执行 gate，再运行 Playwright 测试                                           |
+| 命令                                | 作用                                                                            |
+| ----------------------------------- | ------------------------------------------------------------------------------- |
+| `pnpm dev`                          | 在 `http://127.0.0.1:4173` 启动使用模拟数据的独立 UI 预览，不会触碰真实项目     |
+| `pnpm storybook`                    | 在 `http://127.0.0.1:6006` 启动组件故事                                         |
+| `pnpm test`                         | Vitest：Host 与单元测试                                                         |
+| `pnpm test:e2e`                     | Playwright 端到端界面测试；会自动启动预览服务器                                 |
+| `pnpm lint`                         | ESLint                                                                          |
+| `pnpm typecheck`                    | TypeScript 类型检查，不产出文件                                                 |
+| `pnpm format` / `pnpm format:check` | 使用 Prettier 格式化 / 检查格式                                                 |
+| `pnpm build:client`                 | 生成由 DSH 加载的 Client bundle `dist/client.js`                                |
+| `pnpm gate`                         | 依次执行 format:check、lint、typecheck、测试，以及 Client 与 Storybook 构建     |
+| `pnpm verify`                       | 执行 gate，再运行 Playwright 测试                                               |
+| `pnpm pack:verify`                  | 构建、`npm pack`、校验 tarball 内容并写出 `dist/*.tgz` + `.sha256`              |
+| `pnpm changelog`                    | 预览上一个 tag 以来的 changelog 章节                                            |
+| `pnpm release`                      | 维护者发版：bumpp 升级版本、提交、打 tag `v<version>` 并推送，触发发布 workflow |
+| `pnpm deps:check` / `deps:update`   | 用 taze 检查 / 更新依赖                                                         |
 
 E2E 访问 `http://127.0.0.1:4173`。在 Windows 上，Playwright 默认使用已安装的 Chrome；如果要改用 Playwright 自带的 Chromium，请设置 `PW_CHANNEL=chromium`（并先执行 `pnpm exec playwright install chromium` 安装浏览器）。
 
@@ -42,9 +46,10 @@ E2E 访问 `http://127.0.0.1:4173`。在 Windows 上，Playwright 默认使用�
 
 - `src/host/` 是 DSH Host 侧代码，使用纯 ESM JavaScript，包含服务契约、调度器、Runner、阶段实现、日志存储与平台客户端。
 - `src/client/` 是 React 19 + TypeScript 界面、组件故事与独立预览。
-- `tests/host/` 与 `tests/unit/` 是 Vitest 测试；`tests/e2e/` 是 Playwright 测试。
-- `scripts/` 包含 Client bundle 构建脚本和提交信息检查脚本。
-- `cordis.patch.yml` 声明 DSH bundle 与启动默认配置。
+- `tests/host/`、`tests/unit/` 与 `tests/scripts/` 是 Vitest 测试；`tests/e2e/` 是 Playwright 测试。
+- `scripts/` 包含 Client bundle 构建、提交信息检查、打包校验、changelog 与 dsh-market 辅助脚本。
+- `cordis.patch.yml` 声明 DSH bundle 与启动默认配置；`bump.config.ts` 配置 `pnpm release`。
+- `.github/workflows/test.yml` 在 PR 与 push 到 `main` 时跑单元、质量与 e2e 检查；`release.yml` 发布 `v*` tag。
 
 请保持改动聚焦，并遵循周边代码风格：使用 Prettier（2 空格缩进、单引号、尾随逗号、LF 换行）。
 
@@ -70,13 +75,21 @@ E2E 访问 `http://127.0.0.1:4173`。在 Windows 上，Playwright 默认使用�
 fix(host): reuse worktree on rework
 ```
 
-可以运行 `pnpm run commit:check` 手动执行同样的检查。
+可以运行 `pnpm run commit:check` 手动执行同样的检查。发布提交由 `pnpm release` 生成；changelog 章节也正是从这些提交信息归纳而来。
+
+## 发布
+
+维护者执行 `pnpm release`（或 `pnpm release:rc|patch|minor|major`）发版：升级 `package.json`、提交、
+打 `v<version>` tag 并推送。tag 会触发 `.github/workflows/release.yml`：测试、tarball 校验、npm
+发布、changelog + GitHub Release、dsh-market 收录，以及一次真实的 `dsh plugin add` 冒烟安装。一次
+性 Secret 与完整流程见 [RELEASE.zh-CN.md](RELEASE.zh-CN.md)（[English](RELEASE.md)）。
 
 ## Pull Request 检查清单
 
 - [ ] 改动聚焦，PR 中说明了问题与解决方案。
 - [ ] 行为改动配有测试，且这些测试在修复前会失败。
 - [ ] `pnpm gate` 通过；涉及 E2E 时，`pnpm verify` 也通过。
+- [ ] 改动清单、bundle、构建或 `files` 时，`pnpm pack:verify` 通过。
 - [ ] 界面改动附有 Storybook 故事和/或前后对比截图。
 - [ ] 行为或配置变化时，同步更新了面向用户的文档和两种语言的 README。
 - [ ] 没有包含密钥、私有数据或生成物。

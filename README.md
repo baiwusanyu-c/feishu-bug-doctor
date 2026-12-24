@@ -56,7 +56,7 @@ After the run, open **Bug doctor → the project → 运行历史** to inspect i
 
 ## Requirements
 
-- **DeepSeek Harness (DSH)** that accepts local bundles; this package declares `engines.dsh: ^0.3.0-rc.4`.
+- **DeepSeek Harness (DSH)** `0.3.0-rc.4` or a later `0.3.x`; the package declares `engines.dsh: ^0.3.0-rc.4`.
 - **Node.js** `>=22.19.0`, **pnpm** `11.5.1`, and **Git**.
 - **Python** on `PATH` for Trellis's `.trellis/scripts/task.py`.
 - A **Trellis-initialized Git project** with the `trellis-start` skill view. `trellis` CLI 0.6.17 is expected; other versions produce a warning.
@@ -68,14 +68,14 @@ Bug doctor has been developed and tested on Windows. Other platforms are not ver
 
 ## Install
 
-```bash
-git clone https://github.com/baiwusanyu-c/feishu-bug-doctor.git
-cd feishu-bug-doctor
-pnpm install
-pnpm build:client
-```
+Bug doctor is published to npm as [`feishu-bug-doctor`](https://www.npmjs.com/package/feishu-bug-doctor) and is listed in the community catalog that powers [dsh-market](https://github.com/dsh-market/dsh-market).
 
-In DSH, open **Plugins → Add plugin** and select this directory (the folder that contains `package.json`). Then open **Bug doctor** from the sidebar.
+- **dsh-market (recommended on DSH Desktop):** install the [dsh-market](https://github.com/dsh-market/dsh-market) plugin once, open **Plugins → Plugin Market**, search for **Bug doctor**, then choose **Install**.
+- **DSH Desktop:** open **Plugins → Add plugin**, enter `feishu-bug-doctor`, then choose **Install** and **Enable now**.
+- **DSH CLI:** run `dsh plugin --profile web add feishu-bug-doctor` (replace `web` with your profile). pnpm holds releases younger than 24 hours by default; to try a brand-new version immediately, name it: `dsh plugin --profile web add feishu-bug-doctor@0.0.1-rc.1`.
+- **From source:** clone the repository, run `pnpm install && pnpm build:client`, then use **Plugins → Add plugin** and select the directory (the folder that contains `package.json`), or run `dsh plugin --profile web add .`.
+
+Then open **Bug doctor** from the sidebar.
 
 Startup defaults are defined in [`cordis.patch.yml`](cordis.patch.yml) and [`src/host/config.js`](src/host/config.js). The default `dataDir` points at the author's Windows workspace, so set it to a writable path on your machine before the first run:
 
@@ -127,11 +127,15 @@ pnpm lint
 pnpm build:client     # writes dist/client.js used by DSH
 pnpm gate             # format:check + lint + typecheck + test + client and Storybook builds
 pnpm verify           # gate + e2e
+pnpm pack:verify      # build, npm pack and validate the publishable tarball (dist/*.tgz)
+pnpm release          # bumpp: bump version, commit, tag v<version>, push -> GitHub release
+pnpm deps:check       # taze: check for dependency updates
+pnpm changelog       # preview Conventional Commits since the last tag
 ```
 
-`src/host/` is the DSH Host half in plain ESM JavaScript: service contract, scheduler, runner, gate, decision logic, log store, and platform clients. `src/client/` is the React 19 + TypeScript UI. `tests/` contains Vitest suites and Playwright end-to-end tests. `scripts/` holds the client bundle builder and commit-message check.
+`src/host/` is the DSH Host half in plain ESM JavaScript: service contract, scheduler, runner, gate, decision logic, log store, and platform clients. `src/client/` is the React 19 + TypeScript UI. `tests/` contains Vitest suites and Playwright end-to-end tests. `scripts/` holds the client bundle builder, commit-message check, packaging validation, changelog and dsh-market helpers.
 
-Contributions are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) (or the [Chinese guide](CONTRIBUTING.zh-CN.md)) for the development workflow and pull-request checklist.
+Contributions are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) (or the [Chinese guide](CONTRIBUTING.zh-CN.md)) for the development workflow and pull-request checklist. How a version is cut, published to npm, listed in dsh-market and verified through `dsh plugin add` is described in [RELEASE.md](RELEASE.md) ([简体中文](RELEASE.zh-CN.md)).
 
 ## Acknowledgements
 
