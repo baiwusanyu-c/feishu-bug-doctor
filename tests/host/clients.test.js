@@ -367,11 +367,12 @@ describe('Codeup client', () => {
       if (u.endsWith('/repositories/99/changeRequests') && init.method === 'POST') {
         return jsonResponse({
           localId: 42,
-          webUrl: 'https://codeup.aliyun.com/org-1/bigdata/Frontend/demo-app/change/42',
+          webUrl: 'https://codeup.aliyun.com/org-1/bigdata/Frontend/demo-app',
+          detailUrl: 'https://codeup.aliyun.com/org-1/bigdata/Frontend/demo-app/change/42',
         });
       }
       if (u.endsWith('/repositories/99/changeRequests/42')) {
-        return jsonResponse({ localId: 42, state: 'MERGED', merged: true });
+        return jsonResponse({ localId: 42, status: 'MERGED' });
       }
       return jsonResponse({ message: 'not found' }, 404);
     };
@@ -403,8 +404,10 @@ describe('Codeup client', () => {
     expect(post.body).toMatchObject({
       sourceBranch: 'fix/bug-8001',
       targetBranch: 'feature/data-panel-2',
-      createFrom: 'BUG_DOCTOR',
+      sourceProjectId: 99,
+      targetProjectId: 99,
     });
+    expect(post.body).not.toHaveProperty('createFrom');
     const merged = await client.getChangeRequest({
       orgId: 'org-1',
       repo: 'bigdata/Frontend/demo-app',
@@ -421,6 +424,67 @@ describe('Codeup client', () => {
     const err = await authClient.verify({ orgId: 'org-1', repo: 'x' }).catch((e) => e);
     expect(err).toBeInstanceOf(CodeupError);
     expect(err.code).toBe('codeup_auth_failed');
+  });
+
+  it('MR 链接优先 detailUrl（webUrl 是仓库首页）；status 判定 merged；errorDescription 可读', async () => {
+    const requests = [];
+    const fetchImpl = async (url, init) => {
+      const u = String(url);
+      requests.push({ url: u, method: init.method, body: init.body ? JSON.parse(init.body) : null });
+      if (u.includes('/repositories?') && init.method === 'GET') {
+        return jsonResponse([{ id: 99, name: 'demo-app', pathWithNamespace: 'org/demo-app' }]);
+      }
+      if (u.endsWith('/repositories/99/changeRequests') && init.method === 'POST') {
+        return jsonResponse({
+          localId: 77,
+          webUrl: 'https://codeup.aliyun.com/org-1/org/demo-app',
+          detailUrl: 'https://codeup.aliyun.com/org-1/org/demo-app/change/77',
+          status: 'UNDER_REVIEW',
+        });
+      }
+      if (u.endsWith('/repositories/99/changeRequests/77') && init.method === 'GET') {
+        return jsonResponse({ localId: 77, status: 'UNDER_REVIEW' });
+      }
+      return jsonResponse({ message: 'not found' }, 404);
+    };
+    const client = new CodeupClient({ token: 'tok', fetchImpl, retryDelayMs: 0 });
+    const mr = await client.createChangeRequest({
+      orgId: 'org-1',
+      repo: 'org/demo-app',
+      title: 'fix(ui): 修复[712374811]',
+      description: 'desc',
+      sourceBranch: 'fix/bug-1',
+      targetBranch: 'develop',
+    });
+    expect(mr.url).toBe('https://codeup.aliyun.com/org-1/org/demo-app/change/77');
+    expect(mr.merged).toBe(false);
+    const post = requests.find((r) => r.method === 'POST');
+    expect(post.body).toMatchObject({ sourceProjectId: 99, targetProjectId: 99 });
+    expect(post.body).not.toHaveProperty('createFrom');
+    const detail = await client.getChangeRequest({ orgId: 'org-1', repo: 'org/demo-app', id: '77' });
+    expect(detail.merged).toBe(false);
+
+    const failing = new CodeupClient({
+      token: 'tok',
+      retryDelayMs: 0,
+      fetchImpl: async () =>
+        jsonResponse(
+          {
+            code: 400,
+            errorCode: 'BAD_REQUEST',
+            errorDescription: 'No enum constant CodeReviewCreateFromEnum.BUG_DOCTOR',
+            errorMessage: '400 BAD_REQUEST - No enum constant CodeReviewCreateFromEnum.BUG_DOCTOR',
+          },
+          400,
+        ),
+    });
+    const err = await failing.verify({ orgId: 'org-1', repo: 'org/demo-app', repoName: 'demo-app' }).catch((e) => e);
+    expect(err).toBeInstanceOf(CodeupError);
+    expect(err.code).toBe('codeup_api_error');
+    expect(err.status).toBe(400);
+    expect(err.message).toContain('No enum constant CodeReviewCreateFromEnum.BUG_DOCTOR');
+    expect(err.message).toContain('HTTP 400');
+    expect(err.message).not.toContain('"errorCode"');
   });
 });
 

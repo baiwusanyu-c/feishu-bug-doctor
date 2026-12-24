@@ -41,12 +41,57 @@ function isInside(parent, child) {
   return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
 }
 
+/**
+ * Parse `git diff --name-status -z` output into `{status, path, oldPath?}` entries.
+ * With `-z`, records are NUL-separated and paths are not quoted; rename/copy records carry
+ * both the old and the new path. Exported for unit tests.
+ */
+export function parseNameStatusZ(output) {
+  const tokens = String(output ?? '').split('\0');
+  const entries = [];
+  let i = 0;
+  while (i < tokens.length) {
+    const status = String(tokens[i] ?? '')
+      .replace(/^\n+/, '')
+      .trim();
+    i += 1;
+    if (!status) continue;
+    const code = status[0].toUpperCase();
+    if (code === 'R' || code === 'C') {
+      const oldPath = tokens[i];
+      const newPath = tokens[i + 1];
+      i += 2;
+      if (!oldPath || !newPath) break;
+      entries.push({ status, path: newPath, oldPath });
+    } else {
+      const filePath = tokens[i];
+      i += 1;
+      if (!filePath) continue;
+      entries.push({ status, path: filePath });
+    }
+  }
+  return entries;
+}
+
 function sanitizeSegment(value) {
   return (
     String(value ?? '')
       .replace(/[\\/:*?"<>|\s]+/g, '_')
       .replace(/^_+|_+$/g, '') || 'project'
   );
+}
+
+/** Commit identities are a real mailbox; BUG_DOCTOR / local placeholders must never be used. */
+export function isValidCommitEmail(value) {
+  const email = String(value ?? '').trim();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return false;
+  return !/bug[-_\s]?doctor/i.test(email);
+}
+
+/** `git -c user.name=... -c user.email=...` prefix for host-created commits. */
+function identityArgs(identity) {
+  if (!identity?.email || !isValidCommitEmail(identity.email)) return [];
+  return ['-c', `user.name=${identity.name || identity.email}`, '-c', `user.email=${identity.email}`];
 }
 
 export class GitOps {
@@ -334,13 +379,110 @@ export class GitOps {
   }
 
   async commitInfo(worktree) {
-    const res = await this._git(worktree, ['log', '-1', '--format=%H%x1f%s%x1f%B']);
+    const res = await this._git(worktree, ['log', '-1', '--format=%H%x1f%s%x1f%an%x1f%ae%x1f%cn%x1f%ce%x1f%B']);
     const parts = res.stdout.split('\x1f');
     return {
       hash: (parts[0] ?? '').trim(),
       subject: (parts[1] ?? '').trim(),
-      body: (parts.slice(2).join('\x1f') ?? '').trim(),
+      authorName: (parts[2] ?? '').trim(),
+      authorEmail: (parts[3] ?? '').trim(),
+      committerName: (parts[4] ?? '').trim(),
+      committerEmail: (parts[5] ?? '').trim(),
+      body: (parts.slice(6).join('\x1f') ?? '').trim(),
     };
+  }
+
+  /**
+   * Read the fixed commit identity from the project repository's *local* git config.
+   * Deliberately never falls back to the machine-global identity: on this machine the global
+   * email is a personal Gmail, while 云效 commits must use the configured company mailbox
+   * (e.g. `chenzhihui@chabaidao.com`). `BUG_DOCTOR` / non-mailbox values are rejected.
+   * @returns {Promise<{name:string,email:string}>}
+   */
+  async readCommitIdentity(projectPath) {
+    const emailRes = await this._git(projectPath, ['config', '--local', '--get', 'user.email'], { allowFail: true });
+    const nameRes = await this._git(projectPath, ['config', '--local', '--get', 'user.name'], { allowFail: true });
+    const email = (emailRes.stdout || '').trim();
+    const name = (nameRes.stdout || '').trim();
+    if (!email) {
+      throw new GitError(
+        '项目未配置本地提交者邮箱（git config user.email）。请在项目仓库设置云效账号邮箱，例如：git config user.email chenzhihui@chabaidao.com；不会使用全局 git 身份。',
+        { code: 'git_identity_missing' },
+      );
+    }
+    if (!isValidCommitEmail(email)) {
+      throw new GitError(
+        `项目提交者邮箱不合法：${email}。请配置为云效账号邮箱（例如 chenzhihui@chabaidao.com），不能使用 BUG_DOCTOR 之类的占位值。`,
+        {
+          code: 'git_identity_invalid',
+        },
+      );
+    }
+    return { name: name || email.split('@')[0], email };
+  }
+
+  /**
+   * Ensure the bug worktree will author/commit with the project identity *before* the agent runs.
+   * Normally the worktree already inherits the project's local config; if a worktree-specific
+   * override differs we rewrite it (only where `extensions.worktreeConfig` is enabled); otherwise
+   * fail loudly instead of letting the agent commit with a personal/global identity.
+   * @returns {Promise<{name:string,email:string}>}
+   */
+  async ensureWorktreeCommitIdentity({ project, worktree }) {
+    this.assertWorktreeCwd(worktree, project);
+    const identity = await this.readCommitIdentity(project.path);
+    const readEffective = async () => {
+      const email = (await this._git(worktree, ['config', '--get', 'user.email'], { allowFail: true })).stdout.trim();
+      const name = (await this._git(worktree, ['config', '--get', 'user.name'], { allowFail: true })).stdout.trim();
+      return { name, email };
+    };
+    let effective = await readEffective();
+    const sameEmail = effective.email.toLowerCase() === identity.email.toLowerCase();
+    if (!sameEmail || effective.name !== identity.name) {
+      const worktreeConfig = await this._git(worktree, ['config', '--get', 'extensions.worktreeConfig'], {
+        allowFail: true,
+      });
+      if ((worktreeConfig.stdout || '').trim().toLowerCase() === 'true') {
+        await this._git(worktree, ['config', '--worktree', 'user.name', identity.name]);
+        await this._git(worktree, ['config', '--worktree', 'user.email', identity.email]);
+        effective = await readEffective();
+      }
+    }
+    if (effective.email.toLowerCase() !== identity.email.toLowerCase()) {
+      throw new GitError(
+        `worktree 的提交者邮箱是「${effective.email || '空'}」，与项目配置的「${identity.email}」不一致；拒绝启动修复会话，避免用错误身份提交到云效。`,
+        { code: 'git_identity_mismatch' },
+      );
+    }
+    return identity;
+  }
+
+  /**
+   * All commits added between baseRef and headRef (oldest→newest), with their author/committer
+   * identities, for the Runner's “fixed email + requirement id in every commit” check.
+   * @returns {Promise<Array<{hash:string,subject:string,authorEmail:string,committerEmail:string}>>}
+   */
+  async commitsBetween(worktree, baseRef, headRef = 'HEAD') {
+    if (!baseRef) throw new GitError('commitsBetween 需要 baseRef', { code: 'git_invalid_args' });
+    const res = await this._git(worktree, [
+      'log',
+      '--reverse',
+      '--format=%H%x1f%s%x1f%ae%x1f%ce',
+      `${baseRef}..${headRef || 'HEAD'}`,
+    ]);
+    return res.stdout
+      .split('\n')
+      .map((line) => line.trim())
+      .filter(Boolean)
+      .map((line) => {
+        const [hash = '', subject = '', authorEmail = '', committerEmail = ''] = line.split('\x1f');
+        return {
+          hash: hash.trim(),
+          subject: subject.trim(),
+          authorEmail: authorEmail.trim(),
+          committerEmail: committerEmail.trim(),
+        };
+      });
   }
 
   async status(worktree) {
@@ -364,22 +506,55 @@ export class GitOps {
     return res.ok ? res.stdout.trim() : '';
   }
 
+  /**
+   * List every path touched between `baseRef` and `headRef` (default HEAD), used by the Runner's
+   * "no production code changed" gate. Renames include BOTH sides (old and new path) so a
+   * production file renamed into tests/ is still treated as a production change.
+   * @returns {Promise<string[]>} unique repo-relative paths
+   */
+  async changedFiles(worktree, baseRef, headRef = 'HEAD') {
+    if (!baseRef) throw new GitError('changedFiles 需要 baseRef', { code: 'git_invalid_args' });
+    const range = `${baseRef}..${headRef || 'HEAD'}`;
+    const res = await this._git(worktree, ['diff', '--name-status', '-M', '-z', range]);
+    const seen = new Set();
+    const paths = [];
+    for (const entry of parseNameStatusZ(res.stdout)) {
+      for (const value of [entry.oldPath, entry.path]) {
+        if (typeof value !== 'string' || !value || seen.has(value)) continue;
+        seen.add(value);
+        paths.push(value);
+      }
+    }
+    return paths;
+  }
+
   /* ------------------------------------------------------------------ write actions */
 
-  async amendCommit({ worktree, project, subject, body }) {
+  async amendCommit({ worktree, project, subject, body, identity }) {
     this.assertWorktreeCwd(worktree, project);
     if (!subject || !String(subject).trim()) throw new GitError('amend 需要提交标题', { code: 'git_invalid_args' });
     const message = String(body ?? '').trim();
-    const args = ['-C', worktree, 'commit', '--amend', '-m', String(subject).trim()];
+    // Keep the same fixed identity the agent was told to use; git keeps the original author on
+    // amend, so pass `--reset-author` as well when the host fixes the message.
+    const args = [
+      ...identityArgs(identity),
+      '-C',
+      worktree,
+      'commit',
+      '--amend',
+      ...(identity ? ['--reset-author'] : []),
+      '-m',
+      String(subject).trim(),
+    ];
     if (message) args.push('-m', message);
     await this._run(args, { cwd: worktree });
     return this.commitInfo(worktree);
   }
 
-  async commitAll({ worktree, project, subject, body }) {
+  async commitAll({ worktree, project, subject, body, identity }) {
     this.assertWorktreeCwd(worktree, project);
     await this._git(worktree, ['add', '-A']);
-    const args = ['-C', worktree, 'commit', '-m', String(subject).trim()];
+    const args = [...identityArgs(identity), '-C', worktree, 'commit', '-m', String(subject).trim()];
     if (body && String(body).trim()) args.push('-m', String(body).trim());
     await this._run(args, { cwd: worktree });
     return this.commitInfo(worktree);

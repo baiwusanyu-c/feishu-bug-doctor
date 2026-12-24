@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import path from 'node:path';
-import { GitOps, GitError } from '../../src/host/git.js';
+import { GitOps, GitError, parseNameStatusZ } from '../../src/host/git.js';
 import { validateCommitMessage, normalizeCommitMessage, CO_AUTHOR_TRAILER } from '../../src/host/phases/commit.js';
 import { BugDoctorError } from '../../src/host/errors.js';
 import { makeTempDir } from './helpers.js';
@@ -283,8 +283,9 @@ describe('GitOps worktrees (fake exec, never shells out)', () => {
       { match: 'worktree prune', stdout: '' },
       { match: (m) => m.key.includes('commit --amend'), stdout: '' },
       {
-        match: 'log -1 --format=%H%x1f%s%x1f%B',
-        stdout: 'hash1\x1ffix(ui): 修复[712374811]\x1fbody\nCo-Authored-By: Claude Opus 4.7 <noreply@anthropic.com>\n',
+        match: 'log -1 --format=%H%x1f%s%x1f%an%x1f%ae%x1f%cn%x1f%ce%x1f%B',
+        stdout:
+          'hash1\x1ffix(ui): 修复[712374811]\x1f陈智辉\x1fchenzhihui@chabaidao.com\x1f陈智辉\x1fchenzhihui@chabaidao.com\x1fbody\nCo-Authored-By: Claude Opus 4.7 <noreply@anthropic.com>\n',
       },
     ]);
     const git = new GitOps({ execFileImpl: exec, worktreesRoot: root });
@@ -297,6 +298,10 @@ describe('GitOps worktrees (fake exec, never shells out)', () => {
     expect(info).toEqual({
       hash: 'hash1',
       subject: 'fix(ui): 修复[712374811]',
+      authorName: '陈智辉',
+      authorEmail: 'chenzhihui@chabaidao.com',
+      committerName: '陈智辉',
+      committerEmail: 'chenzhihui@chabaidao.com',
       body: 'body\nCo-Authored-By: Claude Opus 4.7 <noreply@anthropic.com>',
     });
     const amended = await git.amendCommit({ worktree: wt, project, subject: 'fix(ui): 修复[712374811]', body: 'body' });
@@ -327,5 +332,41 @@ describe('GitOps worktrees (fake exec, never shells out)', () => {
     expect(err).toBeInstanceOf(GitError);
     expect(err.stderr).toContain('could not read Username');
     expect(err.code).toBe('git_failed');
+  });
+});
+
+describe('GitOps changedFiles (baseHead..HEAD)', () => {
+  it('runs diff --name-status -M -z and includes both names of a rename', async () => {
+    const wt = 'D:/work/.fbd-worktrees/demo-app/wt-bug-8001';
+    const zOutput = 'M\0src/a.ts\0A\0tests/a.test.ts\0R100\0src/old.ts\0tests/old.test.ts\0D\0src/removed.ts\0';
+    const { exec, calls } = createExec([{ match: 'diff --name-status -M -z base123..HEAD', stdout: zOutput }]);
+    const git = new GitOps({ execFileImpl: exec });
+    const files = await git.changedFiles(wt, 'base123');
+    expect(files).toEqual(['src/a.ts', 'tests/a.test.ts', 'src/old.ts', 'tests/old.test.ts', 'src/removed.ts']);
+    expect(calls[0].args).toEqual(['-C', wt, 'diff', '--name-status', '-M', '-z', 'base123..HEAD']);
+  });
+
+  it('uses an explicit head ref and de-duplicates paths', async () => {
+    const wt = 'D:/work/.fbd-worktrees/demo-app/wt-bug-8001';
+    const { exec, calls } = createExec([
+      { match: 'diff --name-status -M -z base123..abc999', stdout: 'M\0docs/a.md\0M\0docs/a.md\0' },
+    ]);
+    const git = new GitOps({ execFileImpl: exec });
+    expect(await git.changedFiles(wt, 'base123', 'abc999')).toEqual(['docs/a.md']);
+    expect(calls[0].args.at(-1)).toBe('base123..abc999');
+  });
+
+  it('parseNameStatusZ keeps spaces in paths and handles rename/copy/unusual statuses', () => {
+    const zOutput =
+      'A\0docs/a file with space.md\0R087\0src/old name.ts\0tests/new name.ts\0C100\0src/base.ts\0src/copy.ts\0M\0src/中文.ts\0';
+    expect(parseNameStatusZ(zOutput)).toEqual([
+      { status: 'A', path: 'docs/a file with space.md' },
+      { status: 'R087', path: 'tests/new name.ts', oldPath: 'src/old name.ts' },
+      { status: 'C100', path: 'src/copy.ts', oldPath: 'src/base.ts' },
+      { status: 'M', path: 'src/中文.ts' },
+    ]);
+    expect(parseNameStatusZ('')).toEqual([]);
+    expect(parseNameStatusZ('M\0')).toEqual([]);
+    expect(parseNameStatusZ('R100\0only-old\0')).toEqual([]);
   });
 });

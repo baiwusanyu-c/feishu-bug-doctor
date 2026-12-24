@@ -40,7 +40,9 @@ function errorFromBody(bodyText, fallback) {
       const candidate =
         obj.message ??
         obj.msg ??
+        obj.errorDescription ??
         obj.error_description ??
+        obj.errorMessage ??
         obj.error?.message ??
         obj.error ??
         obj.StatusMessage ??

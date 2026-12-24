@@ -7,6 +7,8 @@ playwright-report
 test-results
 coverage
 .artideck
+.openidea
+.worktrees
 pnpm-lock.yaml
 src/client/components/liquid-glass
 src/client/styles/artideck-app.css

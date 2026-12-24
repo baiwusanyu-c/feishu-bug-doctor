@@ -77,12 +77,17 @@ export function buildDoctorReportTool({ reportStore } = {}) {
   return {
     name: 'doctor_report',
     description:
-      'Bug 医生修复会话专用：回传本次缺陷修复的结构化结论（outcome、fix_summary、self_check、evidence）。完成后必须调用。',
+      'Bug 医生修复会话专用：回传本次缺陷修复的结构化结论（outcome、fix_summary、self_check、evidence）。完成后必须调用。仅当确实修改了生产代码并通过自检时才传 outcome=completed；若当前代码已修复 / 无法复现，必须传 outcome=not_completed、reason_code=cannot_reproduce，且不要新增测试、不要写 Trellis 任务、不要 commit、不要归档。只新增测试/文档/Trellis 归档不算修复。',
     parameters: {
       type: 'object',
       properties: {
         bug_id: { type: 'string', description: '缺陷 ID（本次修复的 bug_id）。' },
-        outcome: { type: 'string', enum: ['completed', 'not_completed'], description: '修复是否完成。' },
+        outcome: {
+          type: 'string',
+          enum: ['completed', 'not_completed'],
+          description:
+            '是否完成了生产代码修复：只有修改了生产代码并通过自检才是 completed；当前代码已修复或无法复现时用 not_completed（不可只加测试/文档充当 completed）。',
+        },
         fix_summary: {
           type: 'string',
           description: '人话版修复摘要：现象 → 根因 → 修法 → 影响面 → 自测。会用于 MR/PR 描述。',
@@ -99,9 +104,9 @@ export function buildDoctorReportTool({ reportStore } = {}) {
         reason_code: {
           type: 'string',
           enum: REASON_CODES,
-          description: 'outcome=not_completed 时的原因码。',
+          description: 'outcome=not_completed 时的原因码；当前代码已修复 / 无法复现用 cannot_reproduce。',
         },
-        reason: { type: 'string', description: 'outcome=not_completed 时的原因原文。' },
+        reason: { type: 'string', description: 'outcome=not_completed 时的原因原文（写明已修复/无法复现的证据）。' },
         evidence: { type: 'object', description: '复现 / 测试 / 浏览器验证等证据。' },
         session_id: { type: 'string', description: '可选：当前会话 ID。' },
       },

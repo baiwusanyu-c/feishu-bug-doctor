@@ -88,8 +88,11 @@ export function buildFixPrompt({
   feedback = null,
   note = null,
   attachments = [],
+  commitName = '',
+  commitEmail = '',
 } = {}) {
   const isRework = mode === 'rework' || mode === 'manual-rework';
+  const commitIdentity = commitEmail ? `${commitName || commitEmail.split('@')[0]} <${commitEmail}>` : '';
   const vars = {
     bugId: bug?.bugId ?? '',
     bugTitle: bug?.title ?? '',
@@ -108,6 +111,9 @@ export function buildFixPrompt({
     reworkModeLabel: feedback ? '验收不通过反馈' : note ? '补充说明' : '未提供说明',
     reworkNote: feedback || note || '（无）',
     reworkCount: String(bug?.reworkCount ?? 0),
+    commitName: commitName || (commitEmail ? commitEmail.split('@')[0] : ''),
+    commitEmail: commitEmail || '',
+    commitIdentity,
   };
   const template = loadTemplate(isRework ? 'rework.md' : 'fix-bug.md');
   return renderTemplate(template, vars);

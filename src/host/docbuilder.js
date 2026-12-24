@@ -54,6 +54,7 @@ export function buildLogDoc({ bug, requirement, project, run = null, now = new D
     status,
     reason_code: bug?.reasonCode ?? null,
     reason: bug?.reason ?? null,
+    evidence: bug?.evidence ?? null,
     supplement_note: bug?.supplementNote ?? null,
     phases: bug?.phases ?? [],
     run_key: run?.runKey ?? bug?.runKey ?? null,

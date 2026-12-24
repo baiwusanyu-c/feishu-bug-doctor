@@ -200,10 +200,16 @@ export class BugDoctorService {
         this.reportStore = this.reportStore ?? new ReportStore();
         const getSessionController =
           this.overrides.getSessionController ?? (() => getCtxService(this.ctx, 'sessionController'));
+        const getWorkspaceRegistry =
+          this.overrides.getWorkspaceRegistry ?? (() => getCtxService(this.ctx, 'workspaceRegistry'));
+        const getWorkingDirectory =
+          this.overrides.getWorkingDirectory ?? (() => getCtxService(this.ctx, 'workingDirectory'));
         this.fixDriver =
           this.overrides.fixDriver ??
           new DshFixSessionDriver({
             getSessionController,
+            getWorkspaceRegistry,
+            getWorkingDirectory,
             reportStore: this.reportStore,
             timeZone: this.config.timezone,
             logger: this.logger,

@@ -11,7 +11,8 @@ import path from 'node:path';
 import { BugDoctorError, NOT_CONFIGURED_MESSAGES } from './errors.js';
 import { runGate } from './phases/gate.js';
 import { evaluateDefects, planRunFromEntries, bugFromDefect } from './phases/pull.js';
-import { validateCommitMessage, normalizeCommitMessage } from './phases/commit.js';
+import { validateCommitMessage, normalizeCommitMessage, validateCommitSeries } from './phases/commit.js';
+import { isNonProductionOnlyChange } from './phases/change-scope.js';
 import { mergeAcceptance } from './phases/merge-accept.js';
 import { buildFixPrompt } from './prompts.js';
 import { buildLogDoc, joinNotes } from './docbuilder.js';
@@ -177,6 +178,30 @@ export class Runner {
     const date = run?.date ?? formatLocalDate(now, this._tz());
     const doc = buildLogDoc({ bug, requirement: req, project, run, now });
     return this.logstore.write(project.path, date, req.workItemId, bug.bugId, doc, { logDirName: this._logDirName() });
+  }
+
+  /**
+   * Explicit `baseHead..HEAD` changed-file list for the non-production-only gate.
+   * `null` means the git adapter cannot provide a list (legacy scripted fakes, git failure):
+   * the gate is then skipped so older flows are never blocked by missing data.
+   */
+  async _readChangedFiles(worktree, baseHead) {
+    if (!this.git || typeof this.git.changedFiles !== 'function') return null;
+    try {
+      const files = await this.git.changedFiles(worktree, baseHead, 'HEAD');
+      if (!Array.isArray(files)) return null;
+      const paths = [];
+      for (const item of files) {
+        if (typeof item === 'string' && item.trim()) paths.push(item);
+        else if (item && typeof item.path === 'string' && item.path.trim()) {
+          if (typeof item.oldPath === 'string' && item.oldPath.trim()) paths.push(item.oldPath);
+          paths.push(item.path);
+        }
+      }
+      return paths;
+    } catch {
+      return null;
+    }
   }
 
   /* ---------------------------------------------------------------- scheduling entry */
@@ -866,6 +891,36 @@ export class Runner {
         ];
       });
 
+      // 1b) fixed commit identity: read the company mailbox from the project's local git config
+      // and make sure the agent will commit with it (never BUG_DOCTOR / the global personal email).
+      let commitIdentity = null;
+      if (typeof this.git.ensureWorktreeCommitIdentity === 'function') {
+        try {
+          commitIdentity = await this.git.ensureWorktreeCommitIdentity({ project, worktree: wt.worktree });
+        } catch (error) {
+          await this._finishBugNotCompleted(runKey, req, project, bugKey, {
+            reasonCode: 'other',
+            reason: `提交者邮箱校验未通过，未启动修复会话：${error instanceof Error ? error.message : String(error)}`,
+            evidence: { code: error?.code ?? 'git_identity_error' },
+          });
+          return;
+        }
+        if (commitIdentity?.email) {
+          await this._patchBug(bugKey, (b) => {
+            b.phases = [
+              ...(b.phases ?? []),
+              makePhase({
+                ...this._phaseInput(
+                  '提交者身份确认',
+                  `${commitIdentity.name || commitIdentity.email} <${commitIdentity.email}> · 取自项目 git 配置（作者与提交者）`,
+                  'ok',
+                ),
+              }),
+            ];
+          });
+        }
+      }
+
       // 2) defect details + attachment download (best effort)
       let defect = null;
       let attachments = [];
@@ -908,6 +963,7 @@ export class Runner {
         feedback: item.feedback ?? null,
         note: item.note ?? null,
         attachments,
+        ...(commitIdentity?.email ? { commitName: commitIdentity.name ?? '', commitEmail: commitIdentity.email } : {}),
       });
       await this._patchBug(bugKey, (b) => {
         b.status = 'fixing';
@@ -966,10 +1022,18 @@ export class Runner {
       }
 
       // 4) outcome + self-check gate
-      if (launched?.outcome === 'not_completed') {
+      // A missing report (`outcome === null`) is tolerated on purpose and falls through to the
+      // git-reality checks below (documented prompt fallback). Only an explicit not_completed —
+      // or a corrupt/unknown non-empty outcome — stops here as not completed.
+      const reportedOutcome = launched?.outcome ?? null;
+      const invalidOutcome =
+        reportedOutcome !== null && reportedOutcome !== 'completed' && reportedOutcome !== 'not_completed';
+      if (reportedOutcome === 'not_completed' || invalidOutcome) {
         await this._finishBugNotCompleted(runKey, req, project, bugKey, {
-          reasonCode: normalizeReasonCode(launched.reasonCode ?? 'other'),
-          reason: launched.reason || '修复会话报告未完成',
+          reasonCode: invalidOutcome ? 'other' : normalizeReasonCode(launched.reasonCode ?? 'other'),
+          reason: invalidOutcome
+            ? `doctor_report.outcome 非法（${String(reportedOutcome)}），判定为未完成`
+            : launched.reason || '修复会话报告未完成',
           evidence: launched.evidence ?? null,
           fixSummary: launched.fixSummary ?? null,
           selfCheck: launched.selfCheck ?? null,
@@ -1023,10 +1087,45 @@ export class Runner {
       });
       throwIfAborted();
 
-      // 5) commit validation + amend fallback (worktree only)
+      // 5) change-scope gate + commit validation + amend fallback (worktree only)
       const info = await this.git.commitInfo(wt.worktree);
       const statusInfo = await this.git.status(wt.worktree);
       const hasNewCommit = Boolean(info.hash && info.hash !== baseHead);
+
+      // 5a) Hard gate: when the explicit changed-file list is non-empty and entirely tests /
+      // docs / Trellis / doctor-log, there is no production fix to ship. Record cannot_reproduce,
+      // keep the local commit untouched (no amend / reset) and never push or create an MR/PR.
+      // Only enabled when git returned an explicit list; null (adapter without changedFiles)
+      // or [] leaves the existing flow untouched.
+      if (hasNewCommit) {
+        const changedFiles = await this._readChangedFiles(wt.worktree, baseHead);
+        if (changedFiles && changedFiles.length > 0 && isNonProductionOnlyChange(changedFiles)) {
+          const reason = '未修改生产代码（仅测试/文档），判定为无法复现';
+          await this._patchBug(bugKey, (b) => {
+            b.commit = info.subject;
+            b.commitHash = info.hash;
+            b.phases = [
+              ...(b.phases ?? []),
+              makePhase({
+                ...this._phaseInput(
+                  '变更范围门禁 · 未修改生产代码',
+                  `仅测试/文档/Trellis 变更，不推送、不创建 MR/PR；保留本地 commit ${info.hash.slice(0, 8)}`,
+                  'bad',
+                ),
+              }),
+            ];
+          });
+          await this._finishBugNotCompleted(runKey, req, project, bugKey, {
+            reasonCode: 'cannot_reproduce',
+            reason,
+            evidence: { changedFiles, baseHead, head: info.hash },
+            selfCheck,
+            fixSummary: launched?.fixSummary ?? null,
+          });
+          return;
+        }
+      }
+
       if (!hasNewCommit) {
         await this._finishBugNotCompleted(runKey, req, project, bugKey, {
           reasonCode: 'other',
@@ -1054,6 +1153,7 @@ export class Runner {
             project,
             subject: normalized.subject,
             body: normalized.body,
+            ...(commitIdentity ? { identity: commitIdentity } : {}),
           });
         } catch (error) {
           await this._finishBugNotCompleted(runKey, req, project, bugKey, {
@@ -1087,6 +1187,54 @@ export class Runner {
                 'amend 兜底补齐提交信息',
                 `原提交信息不合规：${validation.problems.join('；')}`,
                 'warn',
+              ),
+            }),
+          ];
+        });
+      }
+      // 5c) every pushed commit must use the fixed company mailbox and carry [requirementId].
+      // A missing requirement id on HEAD was already amended above; earlier commits are checked
+      // too (we cannot rewrite a series safely, so a violation stops before push/MR).
+      if (commitIdentity?.email) {
+        let commits = [];
+        try {
+          commits =
+            typeof this.git.commitsBetween === 'function'
+              ? await this.git.commitsBetween(wt.worktree, baseHead, 'HEAD')
+              : [];
+        } catch {
+          commits = [];
+        }
+        if (!commits.length) commits = [finalInfo];
+        const series = validateCommitSeries(commits, {
+          requirementId: req.workItemId,
+          email: commitIdentity.email,
+        });
+        if (!series.ok) {
+          await this._finishBugNotCompleted(runKey, req, project, bugKey, {
+            reasonCode: 'other',
+            reason: `提交者邮箱 / 需求 ID 校验未通过：${series.problems.join('；')}`,
+            evidence: {
+              expectedEmail: commitIdentity.email,
+              commits: commits.map((c) => ({
+                hash: c.hash,
+                subject: c.subject,
+                authorEmail: c.authorEmail,
+                committerEmail: c.committerEmail,
+              })),
+            },
+            selfCheck,
+          });
+          return;
+        }
+        await this._patchBug(bugKey, (b) => {
+          b.phases = [
+            ...(b.phases ?? []),
+            makePhase({
+              ...this._phaseInput(
+                '提交身份校验通过',
+                `${commitIdentity.email} · ${commits.length} 个提交均携带需求 ID [${req.workItemId}]`,
+                'ok',
               ),
             }),
           ];
@@ -1228,6 +1376,7 @@ export class Runner {
       b.rejectedAt = null;
       b.reasonCode = null;
       b.reason = null;
+      b.evidence = null;
       b.mergeSkipped = Boolean(mergeSkipped);
       b.mr = mr ?? b.mr ?? null;
       b.fixSummary = fixSummary || b.fixSummary || '';
@@ -1284,6 +1433,7 @@ export class Runner {
       b.elapsedLabel = null;
       if (fixSummary) b.fixSummary = fixSummary;
       if (selfCheck) b.selfCheck = selfCheck;
+      b.evidence = evidence ?? null;
       b.phases = [
         ...(b.phases ?? []),
         makePhase({ ...this._phaseInput(`无法完成 · ${labelForReasonCode(code)}`, text, 'bad', at) }),

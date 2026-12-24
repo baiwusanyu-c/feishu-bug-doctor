@@ -383,3 +383,181 @@ describe('gate failure & pipeline failure branches', () => {
     expect(log.doc.status).toBe('not_completed');
   });
 });
+
+describe('未修改生产代码门禁（cannot_reproduce）', () => {
+  const historicalFiles = [
+    'src/components/settings/__test__/FeishuChannelCardCliAuthSync.test.tsx',
+    '.trellis/tasks/archive/2026-12/12-24-bug-7240582173/check.jsonl',
+    '.trellis/tasks/archive/2026-12/12-24-bug-7240582173/implement.jsonl',
+    '.trellis/tasks/archive/2026-12/12-24-bug-7240582173/prd.md',
+    '.trellis/tasks/archive/2026-12/12-24-bug-7240582173/research/01-findings.md',
+    '.trellis/tasks/archive/2026-12/12-24-bug-7240582173/research/7240582173-screenshot.jpg',
+    '.trellis/tasks/archive/2026-12/12-24-bug-7240582173/task.json',
+    '.trellis/workspace/chenzhihui/index.md',
+    '.trellis/workspace/chenzhihui/journal-6.md',
+  ];
+
+  it('复刻 7240582173：只新增回归测试 + Trellis 文件 → cannot_reproduce，不 push/不建 MR，保留本地 commit 不改写', async () => {
+    const h = await hostWithDefects([makeDefect('7240582173')]);
+    await h.service.refreshPending(h.requirement.id);
+    h.git.changedFilesResult = [...historicalFiles];
+    // Message is deliberately non-compliant: the gate must run BEFORE commit validation/amend,
+    // so the existing local commit must be preserved verbatim (no amend, no reset).
+    h.driver.setScript({ subject: '补充飞书 CLI 授权刷新回归测试', body: '随手备注' });
+    const bugKey = `${h.project.id}:7240582173`;
+    const started = await h.service.startManualFix(bugKey);
+    await h.service.runner.waitForIdle();
+
+    const bug = await h.service.getBug(bugKey);
+    expect(bug.status).toBe('not_completed');
+    expect(bug.reasonCode).toBe('cannot_reproduce');
+    expect(bug.reason).toBe('未修改生产代码（仅测试/文档），判定为无法复现');
+    expect(bug.acceptanceStatus).toBeNull();
+    expect(bug.mr).toBeNull();
+    expect(h.review.calls).toHaveLength(0);
+    expect(h.git.calls.some(([name]) => name === 'push')).toBe(false);
+    expect(h.git.calls.some(([name]) => name === 'amendCommit')).toBe(false);
+
+    // local commit still exists and was NOT rewritten by the commit-message validator
+    const info = await h.git.commitInfo(bug.worktree);
+    expect(info.subject).toBe('补充飞书 CLI 授权刷新回归测试');
+    expect(bug.commitHash).toBe(info.hash);
+    expect(bug.commit).toBe(info.subject);
+    expect(bug.phases.some((p) => p.title === '变更范围门禁 · 未修改生产代码')).toBe(true);
+    const changedCall = h.git.calls.find(([name]) => name === 'changedFiles');
+    expect(changedCall?.[1].baseHead).toBe('base0000');
+
+    const run = await h.service.getRun(started.runKey);
+    expect(run.status).toBe('failed');
+    expect(run.counts.notCompleted).toBe(1);
+    expect(run.acceptanceBranch).toBeNull();
+
+    const log = await h.service.logstore.findLatest(h.repoDir, '7240582173');
+    expect(log.bucket).toBe('not-completed');
+    expect(log.doc.reason_code).toBe('cannot_reproduce');
+    expect(log.doc.reason).toBe('未修改生产代码（仅测试/文档），判定为无法复现');
+    expect(log.doc.evidence.changedFiles).toEqual(historicalFiles);
+    expect(log.doc.evidence.baseHead).toBe('base0000');
+    expect(log.doc.evidence.head).toBe(info.hash);
+  });
+
+  it('含生产代码的混合变更 → 门禁不触发，照常 push 并创建 MR/PR', async () => {
+    const h = await hostWithDefects([makeDefect('7240582174')]);
+    await h.service.refreshPending(h.requirement.id);
+    h.git.changedFilesResult = [
+      'src/components/settings/FeishuChannelCard.tsx',
+      'src/components/settings/__test__/FeishuChannelCardCliAuthSync.test.tsx',
+      '.trellis/tasks/archive/2026-12/12-24-bug-7240582173/prd.md',
+    ];
+    const bugKey = `${h.project.id}:7240582174`;
+    await h.service.startManualFix(bugKey);
+    await h.service.runner.waitForIdle();
+
+    const bug = await h.service.getBug(bugKey);
+    expect(bug.status).toBe('completed');
+    expect(bug.reasonCode).toBeNull();
+    expect(bug.mr).toBeTruthy();
+    expect(h.review.calls).toHaveLength(1);
+    expect(h.git.calls.some(([name]) => name === 'push')).toBe(true);
+    const log = await h.service.logstore.findLatest(h.repoDir, '7240582174');
+    expect(log.doc.status).toBe('completed');
+  });
+
+  it('旧脚本化 fake git 没有 changedFiles 方法 → 门禁跳过，旧流程不受影响', async () => {
+    const h = await hostWithDefects([makeDefect('7240582175')]);
+    await h.service.refreshPending(h.requirement.id);
+    delete h.git.changedFiles;
+    const bugKey = `${h.project.id}:7240582175`;
+    await h.service.startManualFix(bugKey);
+    await h.service.runner.waitForIdle();
+
+    const bug = await h.service.getBug(bugKey);
+    expect(bug.status).toBe('completed');
+    expect(h.review.calls).toHaveLength(1);
+  });
+
+  it('git 读取变更列表失败 → 门禁不启用，不误伤原流程', async () => {
+    const h = await hostWithDefects([makeDefect('7240582176')]);
+    await h.service.refreshPending(h.requirement.id);
+    h.git.changedFilesError = new Error('git diff failed (fake)');
+    const bugKey = `${h.project.id}:7240582176`;
+    await h.service.startManualFix(bugKey);
+    await h.service.runner.waitForIdle();
+
+    const bug = await h.service.getBug(bugKey);
+    expect(bug.status).toBe('completed');
+    expect(h.review.calls).toHaveLength(1);
+  });
+
+  it('doctor_report.outcome 非法（非 completed/not_completed）→ 按未完成处理，不 push/不建 MR', async () => {
+    const h = await hostWithDefects([makeDefect('9801')]);
+    await h.service.refreshPending(h.requirement.id);
+    const originalLaunch = h.driver.launch.bind(h.driver);
+    h.driver.launch = async (input) => ({ ...(await originalLaunch(input)), outcome: 'approved' });
+    const bugKey = `${h.project.id}:9801`;
+    await h.service.startManualFix(bugKey);
+    await h.service.runner.waitForIdle();
+
+    const bug = await h.service.getBug(bugKey);
+    expect(bug.status).toBe('not_completed');
+    expect(bug.reasonCode).toBe('other');
+    expect(bug.reason).toContain('doctor_report.outcome 非法');
+    expect(h.review.calls).toHaveLength(0);
+    expect(h.git.calls.some(([name]) => name === 'push')).toBe(false);
+  });
+
+  it('提交者邮箱取自项目 git 配置：注入 prompt，且提交作者/提交者与需求 ID 校验通过后才 push', async () => {
+    const identity = { name: '陈智辉', email: 'chenzhihui@chabaidao.com' };
+    const h = await hostWithDefects([makeDefect('9901')]);
+    await h.service.refreshPending(h.requirement.id);
+    h.git.ensureWorktreeCommitIdentity = async ({ worktree }) => {
+      h.git.calls.push(['ensureWorktreeCommitIdentity', { worktree }]);
+      return identity;
+    };
+    h.git.commitsBetween = async (worktree) => {
+      const info = await h.git.commitInfo(worktree);
+      return [{ hash: info.hash, subject: info.subject, authorEmail: identity.email, committerEmail: identity.email }];
+    };
+    const bugKey = `${h.project.id}:9901`;
+    await h.service.startManualFix(bugKey);
+    await h.service.runner.waitForIdle();
+
+    const bug = await h.service.getBug(bugKey);
+    expect(bug.status).toBe('completed');
+    expect(h.git.calls.some(([name]) => name === 'ensureWorktreeCommitIdentity')).toBe(true);
+    expect(h.driver.state.calls[0].prompt).toContain('chenzhihui@chabaidao.com');
+    expect(h.driver.state.calls[0].prompt).toContain('陈智辉');
+    expect(bug.phases.map((p) => p.title)).toEqual(expect.arrayContaining(['提交者身份确认', '提交身份校验通过']));
+    expect(h.review.calls).toHaveLength(1);
+  });
+
+  it('提交作者/提交者不是固定云效邮箱 → not_completed，且不 push、不建 MR', async () => {
+    const identity = { name: '陈智辉', email: 'chenzhihui@chabaidao.com' };
+    const h = await hostWithDefects([makeDefect('9902')]);
+    await h.service.refreshPending(h.requirement.id);
+    h.git.ensureWorktreeCommitIdentity = async () => identity;
+    h.git.commitsBetween = async (worktree) => {
+      const info = await h.git.commitInfo(worktree);
+      return [
+        {
+          hash: info.hash,
+          subject: info.subject,
+          authorEmail: 'czh740132583@gmail.com',
+          committerEmail: 'BUG_DOCTOR',
+        },
+      ];
+    };
+    const bugKey = `${h.project.id}:9902`;
+    await h.service.startManualFix(bugKey);
+    await h.service.runner.waitForIdle();
+
+    const bug = await h.service.getBug(bugKey);
+    expect(bug.status).toBe('not_completed');
+    expect(bug.reasonCode).toBe('other');
+    expect(bug.reason).toContain('提交者邮箱 / 需求 ID 校验未通过');
+    expect(bug.reason).toContain('czh740132583@gmail.com');
+    expect(bug.reason).toContain('BUG_DOCTOR');
+    expect(h.review.calls).toHaveLength(0);
+    expect(h.git.calls.some(([name]) => name === 'push')).toBe(false);
+  });
+});

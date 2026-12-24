@@ -1,11 +1,12 @@
 /**
  * Yunxiao Codeup openapi-rdc client (MR creation + connectivity check).
  *
- * P2 in the PRD: the change-request endpoints below follow the documented openapi-rdc shape
- * (`/oapi/v1/codeup/organizations/{orgId}/repositories/{repoId}/changeRequests`) but have NOT
- * been verified against a live credentialed account in this session. The "verifyCodeup" button
- * is the intended verifier. All request construction is isolated here so field-name tweaks
- * stay in one file. Never log the PAT.
+ * The change-request endpoints follow the documented openapi-rdc shape
+ * (`/oapi/v1/codeup/organizations/{orgId}/repositories/{repoId}/changeRequests`). On 2026-12-24
+ * the request payload was probed live with a real PAT using a NON-EXISTENT source branch (no
+ * real MR created): `createFrom` is not part of the documented body and the backend enum rejects
+ * BUG_DOCTOR; `sourceProjectId` / `targetProjectId` are required. All request construction is
+ * isolated here so field-name tweaks stay in one file. Never log the PAT.
  */
 import { fetchWithRetry, HttpError } from './http.js';
 
@@ -51,6 +52,28 @@ function normalizeRepo(repo) {
     defaultBranch: repo.defaultBranch ?? repo.default_branch ?? null,
     raw: repo,
   };
+}
+
+/** Coerce a repository id to the positive integer the change-request body expects. */
+function asPositiveInt(value) {
+  if (typeof value === 'number' && Number.isSafeInteger(value) && value > 0) return value;
+  if (typeof value === 'string' && /^\d+$/.test(value.trim())) {
+    const n = Number(value.trim());
+    if (Number.isSafeInteger(n) && n > 0) return n;
+  }
+  return null;
+}
+
+/**
+ * Live GetChangeRequest returns `status` (MERGED / UNDER_REVIEW / CLOSED ...), the list endpoint
+ * returns `state`; older payloads may carry `merged` / `isMerged`. Prefer the explicit flag and
+ * the MR `status`, then fall back to `state`.
+ */
+function isMergedChangeRequest(data) {
+  if (!data || typeof data !== 'object') return false;
+  if (data.merged === true || data.isMerged === true) return true;
+  const status = String(data.status ?? data.state ?? data.mergeStatus ?? '').toUpperCase();
+  return status === 'MERGED' || status.includes('已合并');
 }
 
 function mapHttpError(error) {
@@ -190,6 +213,12 @@ export class CodeupClient {
     if (!orgId || !repo) throw new CodeupError('云效仓库信息缺失（orgId / repo）', { code: 'codeup_repo_missing' });
     const repository = await this.resolveRepository({ orgId, repo, repoName });
     const repoId = repository.id ?? repo;
+    const projectId = asPositiveInt(repository.id);
+    if (projectId === null) {
+      throw new CodeupError('云效仓库缺少数字 ID，无法构造合并请求所需的 sourceProjectId / targetProjectId。', {
+        code: 'codeup_repo_id_missing',
+      });
+    }
     const data = await this._request(
       'POST',
       `/oapi/v1/codeup/organizations/${encodeURIComponent(orgId)}/repositories/${encodeURIComponent(String(repoId))}/changeRequests`,
@@ -199,14 +228,21 @@ export class CodeupClient {
           description,
           sourceBranch,
           targetBranch,
-          createFrom: 'BUG_DOCTOR',
+          // Do NOT send createFrom: the documented CreateChangeRequest body has no such field
+          // and the backend enum only accepts WEB / COMMAND_LINE (live probe 2026-12-24:
+          // BUG_DOCTOR / API / web are rejected with "No enum constant ..."; COMMAND_LINE takes
+          // a CLI path that needs a source commit). Omitting it is accepted by the API.
+          sourceProjectId: projectId,
+          targetProjectId: projectId,
         },
         attempts: 1,
       },
     );
     const d = unwrap(data) ?? {};
     const localId = d.localId ?? d.local_id ?? d.id ?? d.changeRequestId ?? d.change_request_id ?? d.number;
-    const webUrl = d.webUrl ?? d.web_url ?? d.url ?? d.detailUrl ?? d.htmlUrl ?? '';
+    // Live responses: `webUrl` is the repo root, `detailUrl` is the MR page (/change/<localId>).
+    // Prefer detailUrl; keep the other aliases for API variants / mocks.
+    const webUrl = d.detailUrl ?? d.detail_url ?? d.webUrl ?? d.web_url ?? d.url ?? d.htmlUrl ?? '';
     if (localId === undefined || localId === null) {
       throw new CodeupError('云效创建合并请求成功但响应缺少 localId，无法定位 MR。', { code: 'codeup_parse_error' });
     }
@@ -216,7 +252,7 @@ export class CodeupClient {
       number: String(localId),
       url: String(webUrl || ''),
       label: `云效合并请求 !${localId}`,
-      merged: Boolean(d.merged ?? false),
+      merged: isMergedChangeRequest(d),
     };
   }
 
@@ -230,8 +266,7 @@ export class CodeupClient {
         `/oapi/v1/codeup/organizations/${encodeURIComponent(orgId)}/repositories/${encodeURIComponent(String(repoId))}/changeRequests/${encodeURIComponent(String(id))}`,
       );
       const d = unwrap(data) ?? {};
-      const state = String(d.state ?? d.status ?? d.mergeStatus ?? '').toLowerCase();
-      return { merged: Boolean(d.merged ?? d.isMerged ?? /merged|已合并/.test(state)), raw: d };
+      return { merged: isMergedChangeRequest(d), raw: d };
     } catch {
       return { merged: false, raw: null };
     }

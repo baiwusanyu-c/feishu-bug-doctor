@@ -250,11 +250,7 @@ export function BugBoardPage({ projectId }: { projectId: string }) {
                 value={requirement.id}
                 options={requirements.map((item) => ({
                   value: item.id,
-                  label: (
-                    <PickOptionLabel prefix="需求">
-                      #{item.workItemId} · {item.title}
-                    </PickOptionLabel>
-                  ),
+                  label: PickOptionLabel('需求', `#${item.workItemId} · ${item.title}`),
                 }))}
                 onValueChange={(value) => {
                   if (value) actions.selectRequirement(value);
@@ -270,7 +266,7 @@ export function BugBoardPage({ projectId }: { projectId: string }) {
                   value={run?.runKey ?? ''}
                   options={allRuns.map((item) => ({
                     value: item.runKey,
-                    label: <PickOptionLabel prefix="轮次">{formatRunTitle(item)}</PickOptionLabel>,
+                    label: PickOptionLabel('轮次', formatRunTitle(item)),
                   }))}
                   onValueChange={(value) => actions.selectRun(requirement.id, value || null)}
                   className="!w-full"

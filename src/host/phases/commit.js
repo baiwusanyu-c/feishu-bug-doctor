@@ -69,3 +69,56 @@ export function normalizeCommitMessage({ subject, body, requirementId, bugId } =
 export function isCompliantCommit(info, requirementId) {
   return validateCommitMessage({ subject: info?.subject, body: info?.body, requirementId });
 }
+
+/**
+ * 云效 branch rules that apply to *every* commit being pushed, not just HEAD:
+ *  - author and committer email must be the project's fixed company mailbox (never BUG_DOCTOR
+ *    or the machine-global personal address);
+ *  - the subject must end with the requirement id, e.g.
+ *    `fix(settings): 记录飞书 CLI 授权刷新回归验证会话[7195097519]`.
+ *
+ * @param {Array<{hash?:string,subject?:string,authorEmail?:string,committerEmail?:string}>} commits
+ * @param {{requirementId?:string|number,email?:string}} rules
+ * @returns {{ok:boolean, problems:string[]}}
+ */
+export function validateCommitSeries(commits, { requirementId, email } = {}) {
+  const list = Array.isArray(commits) ? commits : [];
+  const expectedEmail = String(email ?? '')
+    .trim()
+    .toLowerCase();
+  const requirementSuffix =
+    requirementId === undefined || requirementId === null || requirementId === ''
+      ? ''
+      : `[${String(requirementId).trim()}]`;
+  const problems = [];
+  for (const commit of list) {
+    const hash = String(commit?.hash ?? '').slice(0, 8) || '(unknown)';
+    if (expectedEmail) {
+      if (
+        String(commit?.authorEmail ?? '')
+          .trim()
+          .toLowerCase() !== expectedEmail
+      ) {
+        problems.push(`提交 ${hash} 的作者邮箱不是项目配置的 ${email}（实际：${commit?.authorEmail || '空'}）`);
+      }
+      if (
+        String(commit?.committerEmail ?? '')
+          .trim()
+          .toLowerCase() !== expectedEmail
+      ) {
+        problems.push(`提交 ${hash} 的提交者邮箱不是项目配置的 ${email}（实际：${commit?.committerEmail || '空'}）`);
+      }
+    }
+    if (
+      requirementSuffix &&
+      !String(commit?.subject ?? '')
+        .trim()
+        .endsWith(requirementSuffix)
+    ) {
+      problems.push(
+        `提交 ${hash} 的标题缺少需求 ID 后缀 ${requirementSuffix}：${String(commit?.subject ?? '').slice(0, 80)}`,
+      );
+    }
+  }
+  return { ok: problems.length === 0, problems };
+}

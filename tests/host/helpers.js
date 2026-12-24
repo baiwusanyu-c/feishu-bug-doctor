@@ -24,6 +24,9 @@ export class FakeGitOps {
     this.failPush = 0;
     this.failAmend = false;
     this.cleanupResult = { ok: true, message: 'worktree 已清理，分支保留。' };
+    /** Set to a string[] to enable the Runner's non-production-only change gate. */
+    this.changedFilesResult = null;
+    this.changedFilesError = null;
   }
 
   setCommit(worktree, { subject, body }) {
@@ -60,6 +63,12 @@ export class FakeGitOps {
 
   async status() {
     return { dirty: false, porcelain: '', diffStat: '' };
+  }
+
+  async changedFiles(worktree, baseHead, head = 'HEAD') {
+    this.calls.push(['changedFiles', { worktree, baseHead, head }]);
+    if (this.changedFilesError) throw this.changedFilesError;
+    return this.changedFilesResult;
   }
 
   async amendCommit({ worktree, subject, body }) {

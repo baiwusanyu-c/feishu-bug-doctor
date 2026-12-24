@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Locator } from '@playwright/test';
 import { DEMO_ROUTES, gotoApp } from './helpers';
 
 test.describe('P2 · 需求与调度', () => {
@@ -258,5 +258,37 @@ test.describe('P2 · 需求与调度', () => {
 
     const activeTab = page.locator('.fbd-page-tabs [role="radio"][aria-checked="true"]');
     expect(await activeTab.evaluate((el) => getComputedStyle(el).color)).toBe('rgb(45, 92, 242)');
+  });
+
+  test('every GlassSelect trigger keeps the same text (and layout width) on hover — no late prefix/text swap', async ({
+    page,
+  }) => {
+    const normalize = async (locator: Locator) => (await locator.innerText()).replace(/\s+/g, ' ').trim();
+    const assertStable = async (locator: Locator) => {
+      await expect(locator).toBeVisible();
+      const before = await normalize(locator);
+      const widthBefore = await locator.evaluate((el) => (el as HTMLElement).offsetWidth);
+      expect(before.length).toBeGreaterThan(0);
+      await locator.hover();
+      await page.waitForTimeout(240);
+      expect(await normalize(locator)).toBe(before);
+      expect(await locator.evaluate((el) => (el as HTMLElement).offsetWidth)).toBe(widthBefore);
+      await page.mouse.move(2, 2);
+      await page.waitForTimeout(140);
+    };
+
+    await gotoApp(page, DEMO_ROUTES.requirements);
+    await assertStable(page.locator('.fbd-branch-select [role="combobox"]').first());
+    await assertStable(page.getByRole('combobox', { name: '拉单入口状态名' }));
+    await assertStable(page.getByRole('combobox', { name: '验收通过第一步目标状态名' }));
+    await assertStable(page.getByRole('combobox', { name: '验收通过第二步目标状态名' }));
+
+    await gotoApp(page, DEMO_ROUTES.runs);
+    await assertStable(page.getByRole('combobox', { name: '按触发方式筛选运行历史' }));
+    await assertStable(page.getByRole('combobox', { name: '按需求筛选运行历史' }));
+
+    await gotoApp(page, DEMO_ROUTES.board);
+    await assertStable(page.getByRole('combobox', { name: '切换需求' }));
+    await assertStable(page.getByRole('combobox', { name: '切换诊治轮次' }));
   });
 });

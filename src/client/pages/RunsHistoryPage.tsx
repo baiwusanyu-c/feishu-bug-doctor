@@ -115,10 +115,10 @@ export function RunsHistoryPage({ projectId }: { projectId: string }) {
             label="按触发方式筛选运行历史"
             value={filters.trigger}
             options={[
-              { value: 'all', label: <PickOptionLabel prefix="触发">全部</PickOptionLabel> },
-              { value: 'auto', label: <PickOptionLabel prefix="触发">自动</PickOptionLabel> },
-              { value: 'manual', label: <PickOptionLabel prefix="触发">手动</PickOptionLabel> },
-              { value: 'rework', label: <PickOptionLabel prefix="触发">返工</PickOptionLabel> },
+              { value: 'all', label: PickOptionLabel('触发', '全部') },
+              { value: 'auto', label: PickOptionLabel('触发', '自动') },
+              { value: 'manual', label: PickOptionLabel('触发', '手动') },
+              { value: 'rework', label: PickOptionLabel('触发', '返工') },
             ]}
             onValueChange={(value) => {
               if (value) dispatch({ type: 'trigger', value: value as RunFilters['trigger'] });
@@ -134,21 +134,17 @@ export function RunsHistoryPage({ projectId }: { projectId: string }) {
             label="按需求筛选运行历史"
             value={filters.reqId}
             options={[
-              { value: 'all', label: <PickOptionLabel prefix="需求">全部</PickOptionLabel> },
+              { value: 'all', label: PickOptionLabel('需求', '全部') },
               ...requirements.map((req) => ({
                 value: req.id,
-                label: (
-                  <PickOptionLabel prefix="需求">
-                    #{req.workItemId} · {req.title}
-                  </PickOptionLabel>
-                ),
+                label: PickOptionLabel('需求', `#${req.workItemId} · ${req.title}`),
               })),
               ...allRuns
                 .filter((run) => !requirements.some((req) => req.id === run.requirementId))
                 .filter((run, index, list) => list.findIndex((r) => r.requirementId === run.requirementId) === index)
                 .map((run) => ({
                   value: run.requirementId,
-                  label: <PickOptionLabel prefix="需求">{run.requirementTitle ?? run.requirementId}</PickOptionLabel>,
+                  label: PickOptionLabel('需求', run.requirementTitle ?? run.requirementId),
                 })),
             ]}
             onValueChange={(value) => {
