@@ -10,7 +10,7 @@ import {
   GlassDialogFooter,
   GlassDialogTitle,
 } from './liquid-glass/glass-dialog';
-import { toast } from './liquid-glass/glass-toast';
+import { toast } from '../toast';
 import { useApp } from '../state/AppContext';
 import type { PickDirectory } from '../directory-picker';
 import type { DoctorLogResult, RemoteRequirement, Trigger, TriggerInput, TriggerMode, TriggerPreset } from '../types';

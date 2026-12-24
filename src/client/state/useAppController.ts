@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef } from 'react';
-import { toast } from '@/components/liquid-glass/glass-toast';
+import { toast } from '@/toast';
 import {
   type Bug,
   type BugDoctorApi,

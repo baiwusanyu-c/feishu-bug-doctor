@@ -3,6 +3,7 @@ import { BugDrawer } from './components/BugDrawer';
 import { DialogHost } from './components/Dialogs';
 import { EmptyState, SkeletonPage } from './components/EmptyState';
 import { GlassToaster } from './components/liquid-glass/glass-toast';
+import { toast as appToaster } from './toast';
 import { ActionButton } from './components/ActionButton';
 import { AppProvider, useApp } from './state/AppContext';
 import { useAppController, type UseAppControllerOptions } from './state/useAppController';
@@ -149,7 +150,7 @@ function AppShell({ pickDirectory }: { pickDirectory?: PickDirectory }) {
       <BugDrawer />
       <DialogHost pickDirectory={pickDirectory} />
       {/* DSH's desktop window controls sit at the top-right; keep notifications clear of them. */}
-      <GlassToaster title="通知" offset={72} />
+      <GlassToaster toaster={appToaster} title="通知" offset={72} />
     </div>
   );
 }

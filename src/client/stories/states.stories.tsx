@@ -7,7 +7,8 @@ import { Chip } from '@/components/Chip';
 import { AppInput } from '@/components/AppInput';
 import { GlassSelect } from '@/components/liquid-glass/glass-select';
 import { GlassTabs } from '@/components/liquid-glass/glass-tabs';
-import { GlassToaster, toast } from '@/components/liquid-glass/glass-toast';
+import { GlassToaster } from '@/components/liquid-glass/glass-toast';
+import { toast } from '@/toast';
 import { Switch } from '@/components/liquid-glass/controls/Switch';
 import { DEMO_BUG_KEY, createDemoSnapshot } from '@/lib/fixtures';
 import { REASON_CODE_LABELS, bugChip, bugSubChip, isBugTitleStruck } from '@/lib/format';
@@ -363,7 +364,7 @@ function InteractionStatesBoard() {
           </div>
         </div>
       </main>
-      <GlassToaster title="通知" />
+      <GlassToaster toaster={toast} title="通知" />
     </div>
   );
 }

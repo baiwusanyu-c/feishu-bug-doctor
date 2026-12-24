@@ -56,3 +56,8 @@ if (typeof globalThis.IntersectionObserver !== 'function') {
 if (typeof window !== 'undefined' && !window.HTMLElement.prototype.scrollIntoView) {
   window.HTMLElement.prototype.scrollIntoView = () => undefined;
 }
+
+// jsdom does not implement the Web Animations query the toast's enter/leave measurement reads.
+if (typeof Element !== 'undefined' && typeof Element.prototype.getAnimations !== 'function') {
+  Element.prototype.getAnimations = (() => []) as unknown as typeof Element.prototype.getAnimations;
+}

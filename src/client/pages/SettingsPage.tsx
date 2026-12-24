@@ -15,7 +15,7 @@ import {
   ShieldCheck,
   SlidersHorizontal,
 } from 'lucide-react';
-import { toast } from '../components/liquid-glass/glass-toast';
+import { toast } from '../toast';
 import { ActionButton, TextButton } from '../components/ActionButton';
 import { Chip } from '../components/Chip';
 import { AppInput } from '../components/AppInput';
