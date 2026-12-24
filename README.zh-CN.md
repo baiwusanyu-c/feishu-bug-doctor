@@ -12,6 +12,26 @@
 
 Bug 医生（`feishu-bug-doctor`）把本地 Git 仓库与一个飞书项目（Meego）需求关联起来。它会在计划时间（或在待修复行点击「立即诊治」）拉取分配给你的待处理缺陷，为每个缺陷启动隔离的修复会话，并在第二天早上留下可验收的改动。
 
+## 页面截图
+
+**项目总览**
+
+![Bug 医生项目总览](assets/screenshots/projects.png)
+
+**需求与调度**
+
+![Bug 医生需求与调度](assets/screenshots/requirements.png)
+
+**缺陷工作台**
+
+![Bug 医生缺陷工作台](assets/screenshots/bug-board.png)
+
+**验收抽屉**
+
+![Bug 医生验收抽屉](assets/screenshots/acceptance-drawer.png)
+
+截图均来自独立开发预览（`pnpm dev`），使用内置演示数据。
+
 ## 能做什么
 
 - **定时与手动都能跑。** 可为需求配置一条或多条触发规则（每天 01:00、周二/周四 01:00、cron 或 RRULE）；也可以打开待修复池，对单个缺陷点「立即诊治」，无需启动整轮。

@@ -12,6 +12,26 @@ English | [简体中文](README.zh-CN.md) | [Contributing](CONTRIBUTING.md) | [�
 
 Bug doctor (`feishu-bug-doctor`) connects a local Git repository to a Feishu Project (Meego) requirement. On a schedule — or from the per-defect **立即诊治** action — it pulls pending defects assigned to you, starts an isolated fix session for each one, and leaves a reviewable change set for the next morning.
 
+## Screenshots
+
+**Project overview**
+
+![Bug doctor project overview](assets/screenshots/projects.png)
+
+**Requirements and schedules**
+
+![Bug doctor requirements and schedules](assets/screenshots/requirements.png)
+
+**Bug board**
+
+![Bug doctor bug board](assets/screenshots/bug-board.png)
+
+**Acceptance drawer**
+
+![Bug doctor acceptance drawer](assets/screenshots/acceptance-drawer.png)
+
+Screenshots are taken from the standalone development preview (`pnpm dev`) with its seeded demo data.
+
 ## What you get
 
 - **Scheduled and on-demand work.** Give a requirement one or more trigger rules (daily 01:00, Tue/Thu 01:00, cron, or RRULE). Or open the pending-defect pool and use **立即诊治** (Fix now) on a single defect without starting a full run.
