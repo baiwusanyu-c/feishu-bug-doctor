@@ -311,14 +311,17 @@ describe('GitOps worktrees (fake exec, never shells out)', () => {
   });
 
   it('default worktrees root is <project parent>/.fbd-worktrees/<project title>/wt-bug-<id>', () => {
-    const base = path.join('D:', 'work', 'demo-app');
+    // Use an absolute path for the current platform: path.resolve() on POSIX would treat a
+    // "D:/..." literal as a relative path, which made this test fail only on Linux CI.
+    const root = path.parse(process.cwd()).root;
+    const base = path.join(root, 'work', 'demo-app');
     const git = new GitOps({ execFileImpl: async () => ({ stdout: '', stderr: '' }) });
     const project = { path: base, title: 'demo-app' };
     expect(git.worktreePath(project, '8001')).toBe(
-      path.join('D:', 'work', '.fbd-worktrees', 'demo-app', 'wt-bug-8001'),
+      path.join(root, 'work', '.fbd-worktrees', 'demo-app', 'wt-bug-8001'),
     );
     expect(git.acceptanceWorktreePath(project, '2026-12-23', '712374811')).toBe(
-      path.join('D:', 'work', '.fbd-worktrees', 'demo-app', 'acc-2026-12-23_id_712374811'),
+      path.join(root, 'work', '.fbd-worktrees', 'demo-app', 'acc-2026-12-23_id_712374811'),
     );
   });
 

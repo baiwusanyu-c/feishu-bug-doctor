@@ -62,6 +62,10 @@ describe('packaging identity', () => {
       expect(files).toContain(required);
     }
     for (const entry of files) {
+      // dist/client.js is a build output produced by `prepack`; `pnpm run pack:verify` checks
+      // that the real tarball contains it. It does not exist yet on a clean CI checkout when
+      // unit tests run before any build.
+      if (entry === 'dist/client.js') continue;
       // A glob such as locale/*.json is valid when its directory exists.
       const probe = entry.includes('*') ? path.join(ROOT, path.dirname(entry)) : path.join(ROOT, entry);
       expect(existsSync(probe), `files[] entry "${entry}" must resolve to a real path`).toBe(true);
