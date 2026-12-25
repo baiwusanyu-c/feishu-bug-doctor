@@ -1,6 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { BugDoctorStory } from './story-harness';
 import type { AppRoute } from '@/lib/route';
+import { createDemoSnapshot } from '@/lib/fixtures';
 
 /**
  * P1–P6: the real production `BugDoctorApp` at each deep link, over a fresh stateful
@@ -72,6 +73,23 @@ export const P6Settings: Story = {
 export const P3BoardFixing: Story = {
   name: 'P3 缺陷工作台（修复中）',
   render: () => <BugDoctorStory route={board({ group: 'fixing' })} />,
+};
+
+export const P3BoardFixingInterrupted: Story = {
+  name: 'P3 缺陷工作台（修复中 · 中断待继续）',
+  render: () => {
+    const snapshot = structuredClone(createDemoSnapshot());
+    const bug = snapshot.bugs.find((b) => b.bugId === '7897944820');
+    if (bug) {
+      bug.status = 'interrupted';
+      bug.acceptanceStatus = 'rejected';
+      bug.acceptanceFeedback = '虚线颜色应该和 text-on-surface-secondary 一致';
+      bug.reason = '用户终止 · 本次 session 已取消';
+      bug.statusDetail = bug.reason;
+      bug.elapsedLabel = '已终止';
+    }
+    return <BugDoctorStory route={board({ group: 'fixing' })} snapshot={snapshot} />;
+  },
 };
 
 export const P3BoardAccepted: Story = {
