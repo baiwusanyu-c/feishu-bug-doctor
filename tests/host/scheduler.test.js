@@ -120,7 +120,7 @@ describe('Scheduler', () => {
     expect(registry.state.consumedOccurrences['trg-1']).toHaveLength(1);
   });
 
-  it('同 (需求, 日期) 已有 run 时不重复 startAutoRun，但仍推进 nextFire', async () => {
+  it('同一天已有 run 后，到点的下一次 occurrence 仍然触发新的自动诊治（不按日期吞掉）', async () => {
     const clockRef = { value: new Date('2026-12-24T10:00:00+08:00') };
     const trigger = makeTrigger(clockRef.value, { nextFire: new Date('2026-12-24T01:00:00+08:00').toISOString() });
     const existingRun = {
@@ -138,14 +138,30 @@ describe('Scheduler', () => {
       calls: [],
       async startAutoRun(opts) {
         this.calls.push(opts);
+        return { runKey: '712374811@2026-12-24#auto-2' };
       },
     };
     const scheduler = new Scheduler({ registry, runner, now: () => clockRef.value, timezone: TZ });
     const result = await scheduler.tick();
-    expect(result.fired).toEqual([]);
-    expect(runner.calls).toHaveLength(0);
+    expect(result.fired).toHaveLength(1);
+    expect(result.fired[0]).toMatchObject({
+      reqId: 'req-1',
+      triggerId: 'trg-1',
+      runKey: '712374811@2026-12-24#auto-2',
+      occurrence: new Date('2026-12-24T01:00:00+08:00').toISOString(),
+    });
+    expect(runner.calls).toHaveLength(1);
+    expect(runner.calls[0]).toMatchObject({
+      reqId: 'req-1',
+      triggerId: 'trg-1',
+      occurrenceAt: new Date('2026-12-24T01:00:00+08:00').toISOString(),
+      date: '2026-12-24',
+    });
     expect(registry.state.triggers[0].lastRunAt).toBe(new Date('2026-12-24T01:00:00+08:00').toISOString());
     expect(registry.state.consumedOccurrences['trg-1']).toHaveLength(1);
+    // 同一 occurrence 已消费：再 tick 一次不会再触发
+    expect((await scheduler.tick()).fired).toEqual([]);
+    expect(runner.calls).toHaveLength(1);
   });
 
   it('已消费的 occurrence 重放不会再次触发（即使 nextFire 被回拨）', async () => {

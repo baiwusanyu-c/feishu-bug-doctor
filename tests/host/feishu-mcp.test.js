@@ -492,6 +492,129 @@ describe('loadMyRequirements / findRequirement / fetchDefect / download / transi
     expect(bad.message).toContain('无法流转');
     expect(bad.from).toBe('待处理');
   });
+
+  it('transitionBug 遇到必填字段错误时，自动补齐计划修复日期/估分/排期并重试成功', async () => {
+    let stateCalls = 0;
+    let transitionCalls = 0;
+    let requiredArgs = null;
+    const updates = [];
+    const mcp = createMcpFetch({
+      get_transitable_states: () => {
+        stateCalls += 1;
+        if (stateCalls === 1) {
+          return {
+            state_key: 'OPEN',
+            state_name: '待处理',
+            transition: [
+              {
+                id: 41341878,
+                state_key: 'IN PROGRESS',
+                state_name: '处理中',
+                confirm_form: [
+                  { class: 'field', name: '计划修复日期', key: 'field_62310b' },
+                  { class: 'field', name: '估分（人天）', key: 'field_45b491' },
+                  { class: 'field', name: '排期', key: 'field_0c58d6' },
+                ],
+              },
+            ],
+          };
+        }
+        if (stateCalls === 2) {
+          return {
+            state_key: 'IN PROGRESS',
+            state_name: '处理中',
+            transition: [{ id: 41341890, state_key: 'RESOLVED', state_name: '待验证' }],
+          };
+        }
+        return { state_key: 'RESOLVED', state_name: '待验证', transition: [] };
+      },
+      transition_state: () => {
+        transitionCalls += 1;
+        if (transitionCalls === 1) {
+          throw new Error(
+            'error=ErrFieldRequired,message={field_name}({field_key}) 必填,计划修复日期(field_62310b) 必填,retriable=false',
+          );
+        }
+        return { ok: true };
+      },
+      get_transition_required: (args) => {
+        requiredArgs = args;
+        return {
+          form_items: [
+            { class: 'field', key: 'field_62310b', finished: false, field_type_key: 'date' },
+            { class: 'field', key: 'field_45b491', finished: false, field_type_key: 'number' },
+            { class: 'field', key: 'field_0c58d6', finished: false, field_type_key: 'schedule' },
+            { class: 'role', key: 'role_test', finished: true, field_type_key: '' },
+          ],
+        };
+      },
+      update_field: (args) => {
+        updates.push(args);
+        return { ok: true };
+      },
+    });
+    const client = new FeishuMcpClient({ token: 't', endpoint: 'https://mcp.test/v1', fetchImpl: mcp.fetchImpl });
+    const result = await client.transitionBug({
+      projectKey: 'chapanda_project',
+      bugId: '7246113309',
+      targets: ['处理中', '待验证'],
+      now: new Date('2026-12-25T08:33:00.000Z'),
+    });
+    expect(result.ok).toBe(true);
+    expect(result.steps).toEqual(['处理中', '待验证']);
+    expect(requiredArgs).toMatchObject({ state_key: 'IN PROGRESS', work_item_id: '7246113309' });
+    expect(updates).toHaveLength(1);
+    expect(updates[0].fields).toEqual([
+      { field_key: 'field_62310b', field_value: '1798128000000' },
+      { field_key: 'field_45b491', field_value: '0.5' },
+      { field_key: 'field_0c58d6', field_value: '[1798128000000,1798214399999]' },
+    ]);
+    expect(transitionCalls).toBe(3);
+  });
+
+  it('进入待验证时也会自动补齐 实际工时（人天）并重试', async () => {
+    let transitionCalls = 0;
+    const updates = [];
+    const mcp = createMcpFetch({
+      get_transitable_states: {
+        state_key: 'IN PROGRESS',
+        state_name: '处理中',
+        transition: [
+          {
+            id: 41341881,
+            state_key: 'RESOLVED',
+            state_name: '待验证',
+            confirm_form: [{ class: 'field', name: '实际工时（人天）', key: 'field_11e0ba' }],
+          },
+        ],
+      },
+      transition_state: () => {
+        transitionCalls += 1;
+        if (transitionCalls === 1) {
+          throw new Error('error=ErrFieldRequired,message=实际工时（人天）(field_11e0ba) 必填,retriable=false');
+        }
+        return { ok: true };
+      },
+      get_transition_required: {
+        form_items: [{ class: 'field', key: 'field_11e0ba', finished: false, field_type_key: 'number' }],
+      },
+      update_field: (args) => {
+        updates.push(args);
+        return { ok: true };
+      },
+    });
+    const client = new FeishuMcpClient({ token: 't', endpoint: 'https://mcp.test/v1', fetchImpl: mcp.fetchImpl });
+    const result = await client.transitionBug({
+      projectKey: 'chapanda_project',
+      bugId: '7246113309',
+      targets: ['待验证'],
+      now: new Date('2026-12-25T08:33:00.000Z'),
+    });
+    expect(result.ok).toBe(true);
+    expect(updates).toHaveLength(1);
+    expect(updates[0].fields).toEqual([{ field_key: 'field_11e0ba', field_value: '0.5' }]);
+    expect(transitionCalls).toBe(2);
+  });
 });
 
 /**

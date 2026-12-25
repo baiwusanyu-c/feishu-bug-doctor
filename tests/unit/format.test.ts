@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  ALL_TIME_BUCKET,
   BUG_GROUPS,
   bugChip,
   bugGroupOf,
@@ -18,6 +19,9 @@ import {
   runResult,
   runSummaryTitle,
   skipRuleDescription,
+  timeBucketLabel,
+  timeBucketOf,
+  timeBucketsForRuns,
 } from '../../src/client/lib/format';
 import {
   createDemoSnapshot,
@@ -163,5 +167,41 @@ describe('format helpers', () => {
     expect(skipRuleDescription(2)).toContain('不是「待处理」');
     expect(skipRuleDescription(99)).toBe('自动跳过');
     expect(snapshot.bugs.some((bug) => bug.bugKey === DEMO_BUG_KEY)).toBe(true);
+  });
+
+  it('buckets run start times by Shanghai date and hour, newest first', () => {
+    expect(timeBucketOf('2026-12-25T06:35:00.000Z')).toBe('2026-12-25T14');
+    expect(timeBucketOf('2026-12-25T16:00:00.000Z')).toBe('2026-12-26T00');
+    expect(timeBucketOf(null)).toBe('');
+    const buckets = timeBucketsForRuns(snapshot.runs.filter((run) => run.requirementId === DEMO_REQ_ID));
+    expect(buckets.map((bucket) => [bucket.value, bucket.runCount])).toEqual([
+      ['2026-12-23T01', 1],
+      ['2026-12-22T21', 1],
+      ['2026-12-22T01', 1],
+      ['2026-12-20T01', 1],
+    ]);
+    expect(timeBucketLabel('2026-12-23T01')).toBe('12-23 01时');
+    expect(timeBucketLabel(ALL_TIME_BUCKET)).toBe('全部时间');
+  });
+
+  it('filters board counts and lists by a set of run keys for an hour bucket', () => {
+    const demoTimes = new Set([DEMO_RUN_KEY]);
+    expect(groupCounts(snapshot, DEMO_REQ_ID, demoTimes)).toEqual(groupCounts(snapshot, DEMO_REQ_ID, DEMO_RUN_KEY));
+    expect(groupCounts(snapshot, DEMO_REQ_ID, null)).toEqual(groupCounts(snapshot, DEMO_REQ_ID, DEMO_RUN_KEY));
+    const manualBucket = new Set(['712374811@2026-12-22#manual-1']);
+    expect(groupCounts(snapshot, DEMO_REQ_ID, manualBucket)).toEqual({
+      pending: 3,
+      fixing: 0,
+      acceptance: 0,
+      accepted: 0,
+      unfixable: 0,
+      ignored: 0,
+    });
+    expect(bugsForGroup(snapshot, DEMO_REQ_ID, manualBucket, 'acceptance', '')).toEqual([]);
+    expect(bugsForGroup(snapshot, DEMO_REQ_ID, demoTimes, 'acceptance', '').map((bug) => bug.bugId)).toEqual([
+      '7897944646',
+      '7897944788',
+      '7897944812',
+    ]);
   });
 });

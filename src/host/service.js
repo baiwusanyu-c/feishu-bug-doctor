@@ -525,6 +525,7 @@ export class BugDoctorService {
         bugId: latest.bugId,
         workItemType: 'issue',
         targets,
+        now: at,
       });
       transition = {
         ok: Boolean(res?.ok),

@@ -531,6 +531,41 @@ describe('未修改生产代码门禁（cannot_reproduce）', () => {
     expect(h.review.calls).toHaveLength(1);
   });
 
+  it('会话把分支切到最新开发分支后，只校验 origin/<开发分支>..HEAD 的提交，不把旧基线历史算进来', async () => {
+    const identity = { name: '陈智辉', email: 'chenzhihui@chabaidao.com' };
+    const h = await hostWithDefects([makeDefect('9903')]);
+    await h.service.refreshPending(h.requirement.id);
+    h.git.ensureWorktreeCommitIdentity = async () => identity;
+    const bases = [];
+    h.git.commitsBetween = async (worktree, baseRef) => {
+      bases.push(baseRef);
+      const info = await h.git.commitInfo(worktree);
+      if (baseRef === 'origin/main') {
+        return [
+          { hash: info.hash, subject: info.subject, authorEmail: identity.email, committerEmail: identity.email },
+        ];
+      }
+      return [
+        {
+          hash: 'old0001',
+          subject: 'chore: old history from another author',
+          authorEmail: 'someone@example.com',
+          committerEmail: 'someone@example.com',
+        },
+        { hash: info.hash, subject: info.subject, authorEmail: identity.email, committerEmail: identity.email },
+      ];
+    };
+    const bugKey = `${h.project.id}:9903`;
+    await h.service.startManualFix(bugKey);
+    await h.service.runner.waitForIdle();
+
+    const bug = await h.service.getBug(bugKey);
+    expect(bug.status).toBe('completed');
+    expect(h.review.calls).toHaveLength(1);
+    expect(bases).toContain('origin/main');
+    expect(h.git.calls.some(([name]) => name === 'push')).toBe(true);
+  });
+
   it('提交作者/提交者不是固定云效邮箱 → not_completed，且不 push、不建 MR', async () => {
     const identity = { name: '陈智辉', email: 'chenzhihui@chabaidao.com' };
     const h = await hostWithDefects([makeDefect('9902')]);

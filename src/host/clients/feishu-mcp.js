@@ -1053,7 +1053,7 @@ export class FeishuMcpClient {
    * Stops at the first unavailable hop and reports a readable message; local acceptance is
    * never rolled back because of a Feishu transition failure.
    */
-  async transitionBug({ projectKey, bugId, workItemType = 'issue', targets }) {
+  async transitionBug({ projectKey, bugId, workItemType = 'issue', targets, now = new Date() }) {
     const chain = (Array.isArray(targets) ? targets : [targets?.processing, targets?.verifying]).filter(Boolean);
     if (!chain.length) return { ok: false, from: null, to: null, message: '未配置状态流转目标名', steps: [] };
     let states;
@@ -1094,7 +1094,39 @@ export class FeishuMcpClient {
           transition_id: String(transition.id),
         });
       } catch (error) {
-        return { ok: false, from, to: current || null, message: `流转到「${target}」失败：${error.message}`, steps };
+        const firstMessage = error instanceof Error ? error.message : String(error);
+        if (!/ErrFieldRequired|必填/.test(firstMessage)) {
+          return { ok: false, from, to: current || null, message: `流转到「${target}」失败：${firstMessage}`, steps };
+        }
+        // The target state's confirm form may require project-specific fields that a freshly
+        // created bug does not have yet (this space asks for 计划修复日期 / 估分 / 排期 when
+        // entering 处理中). Fill the safe runtime-derived defaults once, then retry the hop.
+        const filled = await this._fillTransitionRequiredFields({
+          projectKey,
+          bugId,
+          transition,
+          target,
+          now,
+        });
+        if (!filled.ok) {
+          return {
+            ok: false,
+            from,
+            to: current || null,
+            message: `流转到「${target}」失败：${firstMessage}；${filled.message}`,
+            steps,
+          };
+        }
+        try {
+          await this.callTool('transition_state', {
+            project_key: projectKey,
+            work_item_id: String(bugId),
+            transition_id: String(transition.id),
+          });
+        } catch (retryError) {
+          const retryMessage = retryError instanceof Error ? retryError.message : String(retryError);
+          return { ok: false, from, to: current || null, message: `流转到「${target}」失败：${retryMessage}`, steps };
+        }
       }
       steps.push(target);
       current = target;
@@ -1112,6 +1144,71 @@ export class FeishuMcpClient {
       message: `已流转至「${current || chain[chain.length - 1]}」`,
       steps,
     };
+  }
+
+  /**
+   * Read the confirm-form requirements for the next state and fill only the defaults that can
+   * be derived from the run itself: today's date for 计划修复日期 / 排期 and 0.5 人天 for 估分.
+   * An unknown required field is never guessed — the message tells the user what to fill in
+   * Feishu and retry.
+   */
+  async _fillTransitionRequiredFields({ projectKey, bugId, transition, target, now = new Date() }) {
+    let required;
+    try {
+      required = await this.callTool('get_transition_required', {
+        project_key: projectKey,
+        work_item_id: String(bugId),
+        state_key: transition.stateKey || target,
+      });
+    } catch (error) {
+      return { ok: false, message: `查询流转必填项失败：${error instanceof Error ? error.message : String(error)}` };
+    }
+    const items = Array.isArray(required?.form_items) ? required.form_items : [];
+    const missing = items.filter((item) => item && item.class === 'field' && item.finished === false);
+    if (!missing.length) return { ok: true, fields: [] };
+
+    const nameByKey = new Map(
+      (Array.isArray(transition.confirmForm) ? transition.confirmForm : [])
+        .filter((item) => item && item.key)
+        .map((item) => [String(item.key), String(item.name ?? '')]),
+    );
+    const date = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Shanghai',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(now instanceof Date ? now : new Date(now));
+    const start = Date.parse(`${date}T00:00:00+08:00`);
+    const end = Date.parse(`${date}T23:59:59.999+08:00`);
+
+    const fields = [];
+    for (const item of missing) {
+      const key = String(item.key ?? '');
+      const name = nameByKey.get(key) ?? key;
+      let value;
+      if (/计划修复日期/.test(name)) value = start;
+      else if (/估分/.test(name)) value = 0.5;
+      else if (/实际工时/.test(name)) value = 0.5;
+      else if (name === '排期' || name === '计划排期') value = [start, end];
+      if (value === undefined) {
+        return {
+          ok: false,
+          message: `飞书流转还有必填项「${name}」需要填写，请到飞书项目补齐后点「重试流转」。`,
+        };
+      }
+      // This MCP's update_field schema requires field_value as a string; the gateway parses
+      // it back by the field type (date/number/schedule).
+      fields.push({ field_key: key, field_value: Array.isArray(value) ? JSON.stringify(value) : String(value) });
+    }
+    try {
+      await this.updateField({ projectKey, bugId, fields });
+    } catch (error) {
+      return {
+        ok: false,
+        message: `自动补齐流转必填项失败：${error instanceof Error ? error.message : String(error)}`,
+      };
+    }
+    return { ok: true, fields };
   }
 
   /** Optional: update a single field (diagnostic fallback only). */

@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { createTestHost, makeDefect } from './helpers.js';
+import { createTestHost, makeDefect, waitUntil } from './helpers.js';
 import { formatLocalDate } from '../../src/host/util/rrule-lite.js';
 
 const TZ = 'Asia/Shanghai';
@@ -190,5 +190,130 @@ describe('auto run through Scheduler.tick → Runner (fake git/feishu/driver/rev
     expect(reworkCall).toBeTruthy();
     expect(reworkCall.prompt).toContain('字体颜色不对');
     expect(oldRun.runKey).not.toBe(second.runKey);
+  });
+
+  it('同一天再次到点：重新拉取最新缺陷列表并创建新的 auto 轮次（不按日期跳过）', async () => {
+    const h = await createTestHost();
+    h.feishu.defects = [];
+    await dueTrigger(h);
+
+    const first = await h.service.tick();
+    await h.service.runner.waitForIdle();
+    expect(first.fired).toHaveLength(1);
+    const firstRunKey = first.fired[0].runKey;
+    const firstRun = await h.service.getRun(firstRunKey);
+    expect(firstRun.counts.totalFetched).toBe(0);
+
+    // 同一天晚些时候才出现新的待处理缺陷，第二次到点必须重新拉单
+    h.feishu.defects = [makeDefect('9001')];
+    const occurrenceAt = new Date().toISOString();
+    const second = await h.service.runner.startAutoRun({
+      reqId: h.requirement.id,
+      triggerId: 'trg-same-day',
+      occurrenceAt,
+    });
+    await h.service.runner.waitForIdle();
+
+    const debug = JSON.stringify({
+      firstRunOccurrenceAt: firstRun.occurrenceAt,
+      occurrenceAt,
+      runs: h.service.getSnapshot().runs.map((r) => ({
+        runKey: r.runKey,
+        occurrenceAt: r.occurrenceAt,
+        status: r.status,
+      })),
+    });
+    expect(second.runKey, debug).toBe(`${firstRunKey}#auto-2`);
+    const secondRun = await h.service.getRun(second.runKey);
+    expect(secondRun.trigger).toBe('auto');
+    expect(secondRun.counts.totalFetched).toBe(1);
+    expect(secondRun.counts.fixed).toBe(1);
+    expect(h.driver.state.calls).toHaveLength(1);
+    expect(h.feishu.calls.filter(([name]) => name === 'queryPendingDefects')).toHaveLength(2);
+
+    // 同一个 occurrence 重放：幂等，不新增 run，也不重复拉单
+    const replay = await h.service.runner.startAutoRun({
+      reqId: h.requirement.id,
+      triggerId: 'trg-same-day',
+      occurrenceAt,
+    });
+    expect(replay.runKey).toBe(second.runKey);
+    expect(h.feishu.calls.filter(([name]) => name === 'queryPendingDefects')).toHaveLength(2);
+    expect(h.driver.state.calls).toHaveLength(1);
+  });
+
+  it('上一轮还在修时到点仍会重新拉最新列表：修着的不重复开，只修新增的', async () => {
+    const h = await createTestHost();
+    h.feishu.defects = [makeDefect('9001')];
+    await dueTrigger(h);
+    let releaseBlocker;
+    h.driver.state.blocker = (input) =>
+      input.bug?.bugId === '9001' ? new Promise((resolve) => (releaseBlocker = resolve)) : Promise.resolve();
+
+    const first = await h.service.tick();
+    expect(first.fired).toHaveLength(1);
+    const firstRunKey = first.fired[0].runKey;
+    await waitUntil(() => typeof releaseBlocker === 'function');
+    expect(h.service.getSnapshot().runs[0].status).toBe('running');
+
+    // 同一天再次到点：新增了 9002，9001 还在上一轮修复中
+    h.feishu.defects = [makeDefect('9001'), makeDefect('9002')];
+    const second = await h.service.runner.startAutoRun({
+      reqId: h.requirement.id,
+      triggerId: 'trg-same-day',
+      occurrenceAt: new Date().toISOString(),
+    });
+    expect(second.runKey).toBe(`${firstRunKey}#auto-2`);
+    await waitUntil(() => {
+      const run = h.service.getSnapshot().runs.find((r) => r.runKey === second.runKey);
+      return run && run.status !== 'running';
+    });
+
+    const secondRun = await h.service.getRun(second.runKey);
+    expect(secondRun.status).toBe('ready_for_acceptance');
+    expect(secondRun.counts).toMatchObject({ totalFetched: 2, skipped: 1, fixed: 1, awaitingAcceptance: 1 });
+    expect(h.feishu.calls.filter(([name]) => name === 'queryPendingDefects')).toHaveLength(2);
+    expect(h.driver.state.calls.map((c) => c.bug?.bugId)).toEqual(['9001', '9002']);
+    const bug1 = await h.service.getBug(`${h.project.id}:9001`);
+    expect(bug1.status).toBe('fixing');
+    expect(bug1.runKey).toBe(firstRunKey);
+    const bug2 = await h.service.getBug(`${h.project.id}:9002`);
+    expect(bug2.status).toBe('completed');
+    expect(bug2.runKey).toBe(second.runKey);
+
+    releaseBlocker();
+    await h.service.runner.waitForIdle();
+    expect(h.service.getSnapshot().runs).toHaveLength(2);
+    expect(h.driver.state.calls.map((c) => c.bug?.bugId)).toEqual(['9001', '9002']);
+    expect((await h.service.getRun(firstRunKey)).counts.fixed).toBe(1);
+  });
+
+  it('同一 tick 补两条不同 occurrence：都会拉单，但只修一次、不重复开会话', async () => {
+    const h = await createTestHost();
+    h.feishu.defects = [makeDefect('9001')];
+    const firstTrigger = await dueTrigger(h);
+    const secondTrigger = await h.service.upsertTrigger(h.requirement.id, {
+      mode: 'cron',
+      expr: '0 13 * * *',
+      timezone: TZ,
+      enabled: true,
+      label: '每天 13:00',
+    });
+    await h.service.registry.mutate((state) => {
+      const t1 = state.triggers.find((t) => t.id === firstTrigger.id);
+      const t2 = state.triggers.find((t) => t.id === secondTrigger.id);
+      t2.nextFire = t1.nextFire;
+    });
+
+    const result = await h.service.tick();
+    expect(result.fired).toHaveLength(2);
+    await h.service.runner.waitForIdle();
+
+    expect(h.driver.state.calls).toHaveLength(1);
+    expect(h.feishu.calls.filter(([name]) => name === 'queryPendingDefects')).toHaveLength(2);
+    const runs = h.service.getSnapshot().runs;
+    expect(runs).toHaveLength(2);
+    expect(runs.filter((r) => r.counts.fixed === 1)).toHaveLength(1);
+    expect((await h.service.getBug(`${h.project.id}:9001`)).status).toBe('completed');
   });
 });

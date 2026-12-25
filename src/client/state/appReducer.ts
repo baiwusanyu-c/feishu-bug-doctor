@@ -1,6 +1,6 @@
 import type { Bug, BugGroupKey, Snapshot, SnapshotFrame, Trigger } from '../types';
 import type { AppRoute } from '../lib/route';
-import { latestRunForRequirement } from '../lib/format';
+import { ALL_TIME_BUCKET, timeBucketOf } from '../lib/format';
 
 export type PendingRefreshStatus = 'idle' | 'loading' | 'done' | 'error';
 
@@ -36,8 +36,8 @@ export interface AppState {
   streamError: string | null;
   route: AppRoute;
   selectedReqByProject: Record<string, string>;
-  /** Explicit run selection per requirement; undefined means "latest run". */
-  selectedRunByReq: Record<string, string | null | undefined>;
+  /** Date-hour bucket selected per requirement; missing means "all times". */
+  selectedTimeByReq: Record<string, string | undefined>;
   group: BugGroupKey;
   search: string;
   drawerBugKey: string | null;
@@ -55,7 +55,8 @@ export type AppAction =
   | { type: 'stream-ready' }
   | { type: 'navigate'; route: AppRoute }
   | { type: 'select-requirement'; projectId: string; reqId: string }
-  | { type: 'select-run'; reqId: string; runKey: string | null }
+  | { type: 'select-time-bucket'; reqId: string; bucket: string | null }
+  | { type: 'apply-bug'; bug: Bug }
   | { type: 'set-group'; group: BugGroupKey }
   | { type: 'set-search'; search: string }
   | { type: 'open-bug'; bugKey: string }
@@ -74,18 +75,21 @@ export function createInitialState(options: {
 }): AppState {
   const { route, snapshot = null, dialog = null } = options;
   const selectedReqByProject: Record<string, string> = {};
-  const selectedRunByReq: Record<string, string | null | undefined> = {};
+  const selectedTimeByReq: Record<string, string | undefined> = {};
   let group: BugGroupKey = 'acceptance';
   let drawerBugKey: string | null = null;
   if (route.page === 'project') {
     if (route.reqId) selectedReqByProject[route.projectId] = route.reqId;
     if (route.group) group = route.group;
     if (route.bugKey) drawerBugKey = route.bugKey;
-    if (route.reqId && route.runKey) selectedRunByReq[route.reqId] = route.runKey;
+    if (route.reqId && route.runKey) {
+      const run = snapshot?.runs.find((r) => r.runKey === route.runKey);
+      if (run) selectedTimeByReq[route.reqId] = timeBucketOf(run.startedAt);
+    }
     if (route.runKey && !route.reqId && snapshot) {
       const run = snapshot.runs.find((r) => r.runKey === route.runKey);
       if (run) {
-        selectedRunByReq[run.requirementId] = route.runKey;
+        selectedTimeByReq[run.requirementId] = timeBucketOf(run.startedAt);
         selectedReqByProject[route.projectId] = run.requirementId;
       }
     }
@@ -97,7 +101,7 @@ export function createInitialState(options: {
     streamError: null,
     route,
     selectedReqByProject,
-    selectedRunByReq,
+    selectedTimeByReq,
     group,
     search: '',
     drawerBugKey,
@@ -118,9 +122,11 @@ function reconcileAfterSnapshot(state: AppState, snapshot: Snapshot): AppState {
   let drawerBugKey = state.drawerBugKey;
   if (drawerBugKey && !bugExists(snapshot, drawerBugKey)) drawerBugKey = null;
 
-  const selectedRunByReq = { ...state.selectedRunByReq };
-  for (const [reqId, runKey] of Object.entries(selectedRunByReq)) {
-    if (runKey && !snapshot.runs.some((r) => r.runKey === runKey)) selectedRunByReq[reqId] = undefined;
+  const selectedTimeByReq = { ...state.selectedTimeByReq };
+  for (const [reqId, bucket] of Object.entries(selectedTimeByReq)) {
+    if (bucket && !snapshot.runs.some((r) => r.requirementId === reqId && timeBucketOf(r.startedAt) === bucket)) {
+      selectedTimeByReq[reqId] = undefined;
+    }
   }
 
   let route = state.route;
@@ -146,7 +152,7 @@ function reconcileAfterSnapshot(state: AppState, snapshot: Snapshot): AppState {
     streamError: null,
     route,
     drawerBugKey,
-    selectedRunByReq,
+    selectedTimeByReq,
   };
 }
 
@@ -176,17 +182,20 @@ export function appReducer(state: AppState, action: AppAction): AppState {
       }
       const selectedReqByProject = { ...state.selectedReqByProject };
       if (route.reqId) selectedReqByProject[route.projectId] = route.reqId;
-      const selectedRunByReq = { ...state.selectedRunByReq };
+      const selectedTimeByReq = { ...state.selectedTimeByReq };
       const reqId =
         route.reqId ??
         selectedReqByProject[route.projectId] ??
         state.snapshot?.requirements.find((r) => r.projectId === route.projectId)?.id;
-      if (reqId && route.runKey) selectedRunByReq[reqId] = route.runKey;
+      if (reqId && route.runKey) {
+        const run = state.snapshot?.runs.find((r) => r.runKey === route.runKey);
+        if (run) selectedTimeByReq[reqId] = timeBucketOf(run.startedAt);
+      }
       return {
         ...state,
         route,
         selectedReqByProject,
-        selectedRunByReq,
+        selectedTimeByReq,
         group: route.group ?? 'acceptance',
         drawerBugKey: route.bugKey ?? null,
         search: '',
@@ -195,26 +204,44 @@ export function appReducer(state: AppState, action: AppAction): AppState {
     }
     case 'select-requirement': {
       const selectedReqByProject = { ...state.selectedReqByProject, [action.projectId]: action.reqId };
-      const selectedRunByReq = { ...state.selectedRunByReq };
-      if (selectedRunByReq[action.reqId] === undefined) {
-        selectedRunByReq[action.reqId] = latestRunForRequirement(state.snapshot, action.reqId)?.runKey ?? null;
-      }
       const route = state.route.page === 'project' ? { ...state.route, reqId: action.reqId } : state.route;
       return {
         ...state,
         route,
         selectedReqByProject,
-        selectedRunByReq,
+        selectedTimeByReq: state.selectedTimeByReq,
         group: 'acceptance',
         drawerBugKey: null,
         search: '',
       };
     }
-    case 'select-run': {
+    case 'select-time-bucket': {
+      const selectedTimeByReq = { ...state.selectedTimeByReq };
+      if (action.bucket) selectedTimeByReq[action.reqId] = action.bucket;
+      else delete selectedTimeByReq[action.reqId];
+      const route =
+        state.route.page === 'project' && state.route.tab === 'board' && state.route.runKey
+          ? { ...state.route, runKey: undefined }
+          : state.route;
       return {
         ...state,
-        selectedRunByReq: { ...state.selectedRunByReq, [action.reqId]: action.runKey },
+        route,
+        selectedTimeByReq,
         drawerBugKey: null,
+      };
+    }
+    case 'apply-bug': {
+      // The host returns the updated bug from accept/retry. Apply it immediately instead of
+      // waiting for the next SSE snapshot (which can lag if the stream is reconnecting).
+      if (!state.snapshot) return state;
+      const updated = action.bug;
+      if (!state.snapshot.bugs.some((bug) => bug.bugKey === updated.bugKey)) return state;
+      return {
+        ...state,
+        snapshot: {
+          ...state.snapshot,
+          bugs: state.snapshot.bugs.map((bug) => (bug.bugKey === updated.bugKey ? updated : bug)),
+        },
       };
     }
     case 'set-group':
@@ -268,13 +295,15 @@ export function activeRequirementId(state: AppState, projectId: string): string 
   return state.snapshot?.requirements.find((r) => r.projectId === projectId)?.id ?? null;
 }
 
-/** Select the run shown in the board: explicit → route → latest for the requirement. */
-export function activeRunKey(state: AppState, reqId: string | null): string | null {
-  if (!reqId || !state.snapshot) return null;
-  const explicit = state.selectedRunByReq[reqId];
-  if (explicit !== undefined) return explicit;
-  if (state.route.page === 'project' && state.route.reqId === reqId && state.route.runKey) return state.route.runKey;
-  return latestRunForRequirement(state.snapshot, reqId)?.runKey ?? null;
+/** Selected date-hour bucket for the board; missing means "all times". */
+export function activeTimeBucket(state: AppState, reqId: string | null): string {
+  if (!reqId || !state.snapshot) return ALL_TIME_BUCKET;
+  const bucket = state.selectedTimeByReq[reqId];
+  if (!bucket) return ALL_TIME_BUCKET;
+  const exists = state.snapshot.runs.some(
+    (run) => run.requirementId === reqId && timeBucketOf(run.startedAt) === bucket,
+  );
+  return exists ? bucket : ALL_TIME_BUCKET;
 }
 
 export function findBugInState(snapshot: Snapshot | null, bugKey: string | null): Bug | null {

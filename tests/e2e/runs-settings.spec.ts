@@ -48,7 +48,7 @@ test.describe('P5 · 运行历史', () => {
     await expect(page.getByRole('heading', { name: '缺陷工作台', level: 1 })).toBeVisible();
     await expect(page.getByTestId('group-tab-unfixable')).toHaveAttribute('aria-selected', 'true');
     await expect(page.getByTestId('gate-error-banner')).toContainText('门禁未通过');
-    await expect(page.getByTestId('run-picker')).toContainText('12-22 01:00');
+    await expect(page.getByTestId('time-picker')).toContainText('12-22 01时');
   });
 
   test('entering the board from the latest run selects it and shows waiting acceptance', async ({ page }) => {
@@ -56,7 +56,7 @@ test.describe('P5 · 运行历史', () => {
     await page.getByTestId('open-run-712374811@2026-12-23').click();
     await expect(page.getByRole('heading', { name: '缺陷工作台', level: 1 })).toBeVisible();
     await expect(page.getByTestId('group-tab-acceptance')).toHaveAttribute('aria-selected', 'true');
-    await expect(page.getByTestId('run-picker')).toContainText('12-23 01:00');
+    await expect(page.getByTestId('time-picker')).toContainText('12-23 01时');
   });
 
   test('run-history filter pickers are liquid-glass selects with halo focus, hover feedback and an active state', async ({

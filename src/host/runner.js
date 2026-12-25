@@ -207,8 +207,11 @@ export class Runner {
   /* ---------------------------------------------------------------- scheduling entry */
 
   /**
-   * Start one automatic run for a trigger occurrence. Idempotent on `runKey`
-   * (`<workItemId>@<local date>`). Returns immediately; use `waitForIdle()` in tests.
+   * Start one automatic run for a trigger occurrence. Idempotent on the occurrence
+   * (`occurrenceAt`): a replay returns the run it already started, while a later occurrence
+   * on the same day starts a new sweep and pulls the latest defect list again. The first
+   * auto run of a date keeps `<workItemId>@<date>`; later ones get `#auto-<n>`.
+   * Returns immediately; use `waitForIdle()` in tests.
    */
   async startAutoRun({ reqId, triggerId = null, occurrenceAt = null, date: dateOverride = null } = {}) {
     const state = this.registry.state;
@@ -218,23 +221,53 @@ export class Runner {
     if (!project) return null;
     const at = occurrenceAt ? new Date(occurrenceAt) : this._now();
     const date = dateOverride || formatLocalDate(at, this._tz());
-    const runKey = `${req.workItemId}@${date}`;
-    const existing = state.runs.find((r) => r.runKey === runKey);
-    if (existing) return structuredClone(existing);
-    if (this.runsInFlight.has(runKey)) return structuredClone(existing);
+    const occurrenceIso = occurrenceAt ? at.toISOString() : null;
+
+    if (occurrenceIso) {
+      const sameOccurrence = state.runs.find(
+        (r) => r.requirementId === req.id && r.trigger === 'auto' && r.occurrenceAt === occurrenceIso,
+      );
+      if (sameOccurrence) return structuredClone(sameOccurrence);
+    }
     let created = null;
+    let racedSameOccurrence = null;
     await this.registry.mutate((draft) => {
-      if (draft.runs.some((r) => r.runKey === runKey)) return;
+      if (occurrenceIso) {
+        const same = draft.runs.find(
+          (r) => r.requirementId === req.id && r.trigger === 'auto' && r.occurrenceAt === occurrenceIso,
+        );
+        if (same) {
+          racedSameOccurrence = same;
+          return;
+        }
+      }
+      const runKey = this._nextAutoRunKey(draft.runs, req.workItemId, date);
       const run = this._buildRunRecord({ req, project, runKey, date, trigger: 'auto', totalFetched: 0 });
+      run.triggerId = triggerId ?? null;
+      run.occurrenceAt = occurrenceIso;
       draft.runs.unshift(run);
       created = run;
     });
     if (!created) {
-      const raced = this.registry.state.runs.find((r) => r.runKey === runKey);
-      return raced ? structuredClone(raced) : null;
+      return racedSameOccurrence ? structuredClone(racedSameOccurrence) : null;
     }
+    const runKey = created.runKey;
     this._trackRun(runKey, this._executeAutoRun(runKey, { reqId, triggerId, occurrenceAt: at.toISOString() }));
     return structuredClone(created);
+  }
+
+  /** First auto run of a date is `<workItemId>@<date>`; later same-day sweeps add `#auto-<n>`. */
+  _nextAutoRunKey(runs, workItemId, date) {
+    const base = `${workItemId}@${date}`;
+    if (!runs.some((r) => r.runKey === base)) return base;
+    const prefix = `${base}#auto-`;
+    let next = 2;
+    for (const run of runs) {
+      if (!String(run.runKey).startsWith(prefix)) continue;
+      const n = Number(run.runKey.slice(prefix.length));
+      if (Number.isFinite(n) && n >= next) next = n + 1;
+    }
+    return `${prefix}${next}`;
   }
 
   _buildRunRecord({ req, project, runKey, date, trigger, totalFetched = 0 }) {
@@ -370,15 +403,26 @@ export class Runner {
   /** Persist the auto-run plan (queued bugs, skipped bug records, counts) and return the plan. */
   async _applyAutoPlan(runKey, req, project, evaluated) {
     const entries = evaluated?.entries ?? [];
-    const plan = planRunFromEntries(entries);
-    const planMeta = new Map();
-    for (const item of plan) {
-      planMeta.set(item.bugKey, { mode: item.mode, feedback: item.feedback ?? null, note: item.note ?? null });
-    }
-    const skippedCount = entries.length - plan.length;
     const at = this._now();
     const nowIso = at.toISOString();
+    let plan = [];
+    let planMeta = new Map();
     await this.registry.mutate((state) => {
+      // A trigger always pulls the latest defect list, but must not restart a bug that is still
+      // being worked on by an in-flight run. Recompute busy bugs inside the serialized mutation:
+      // two occurrences landing in the same tick must not both claim the same bug.
+      const isBusy = (bugKey) => {
+        if (this.active.has(bugKey)) return true;
+        const live = findBugInState(state, bugKey)?.bug;
+        return Boolean(live && ['queued', 'fixing', 'self_check'].includes(live.status));
+      };
+      const inFlightKeys = new Set(entries.filter((entry) => isBusy(entry.bugKey)).map((entry) => entry.bugKey));
+      plan = planRunFromEntries(entries.filter((entry) => !inFlightKeys.has(entry.bugKey)));
+      planMeta = new Map();
+      for (const item of plan) {
+        planMeta.set(item.bugKey, { mode: item.mode, feedback: item.feedback ?? null, note: item.note ?? null });
+      }
+      const skippedCount = entries.length - plan.length;
       const run = state.runs.find((r) => r.runKey === runKey);
       if (run) {
         run.pulledCount = entries.length;
@@ -401,6 +445,7 @@ export class Runner {
         else state.bugs.push(bug);
       };
       for (const entry of entries) {
+        if (inFlightKeys.has(entry.bugKey)) continue;
         const decision = entry.decision;
         if (entry.autoUnignored && entry.existing) {
           const live = state.bugs.find((b) => b.bugKey === entry.bugKey);
@@ -1093,6 +1138,21 @@ export class Runner {
       const info = await this.git.commitInfo(wt.worktree);
       const statusInfo = await this.git.status(wt.worktree);
       const hasNewCommit = Boolean(info.hash && info.hash !== baseHead);
+      // A reused worktree can be re-based by the fixing session (for example after the
+      // requirement's developmentBranch changes). In that case the pre-session head is no
+      // longer an ancestor of HEAD; comparing against it would count hundreds of commits that
+      // already belong to the target branch as if this round had authored them. Validate the
+      // commits that actually sit on top of the requirement's current remote branch instead.
+      let compareBase = baseHead;
+      if (typeof this.git.commitsBetween === 'function') {
+        try {
+          const targetRef = `origin/${req.developmentBranch || project.defaultBranch || 'main'}`;
+          await this.git.commitsBetween(wt.worktree, targetRef, 'HEAD');
+          compareBase = targetRef;
+        } catch {
+          /* remote target ref unavailable: fall back to the pre-session base */
+        }
+      }
 
       // 5a) Hard gate: when the explicit changed-file list is non-empty and entirely tests /
       // docs / Trellis / doctor-log, there is no production fix to ship. Record cannot_reproduce,
@@ -1100,7 +1160,7 @@ export class Runner {
       // Only enabled when git returned an explicit list; null (adapter without changedFiles)
       // or [] leaves the existing flow untouched.
       if (hasNewCommit) {
-        const changedFiles = await this._readChangedFiles(wt.worktree, baseHead);
+        const changedFiles = await this._readChangedFiles(wt.worktree, compareBase);
         if (changedFiles && changedFiles.length > 0 && isNonProductionOnlyChange(changedFiles)) {
           const reason = '未修改生产代码（仅测试/文档），判定为无法复现';
           await this._patchBug(bugKey, (b) => {
@@ -1210,7 +1270,7 @@ export class Runner {
         try {
           commits =
             typeof this.git.commitsBetween === 'function'
-              ? await this.git.commitsBetween(wt.worktree, baseHead, 'HEAD')
+              ? await this.git.commitsBetween(wt.worktree, compareBase, 'HEAD')
               : [];
         } catch {
           commits = [];

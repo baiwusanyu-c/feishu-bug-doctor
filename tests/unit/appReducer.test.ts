@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   activeRequirementId,
-  activeRunKey,
+  activeTimeBucket,
   appReducer,
   createInitialState,
   findBugInState,
@@ -63,7 +63,7 @@ describe('appReducer', () => {
     expect(next.route).toMatchObject({ page: 'project', tab: 'board' });
     expect(next.group).toBe('acceptance');
     expect(activeRequirementId(next, DEMO_PROJECT_ID)).toBe(DEMO_REQ_ID);
-    expect(activeRunKey(next, DEMO_REQ_ID)).toBe(DEMO_RUN_KEY);
+    expect(activeTimeBucket(next, DEMO_REQ_ID)).toBe('all');
     expect(next.drawerBugKey).toBeNull();
   });
 
@@ -84,11 +84,11 @@ describe('appReducer', () => {
     expect(next.group).toBe('pending');
     expect(next.drawerBugKey).toBe(DEMO_BUG_KEY);
     expect(next.selectedReqByProject[DEMO_PROJECT_ID]).toBe(DEMO_REQ_ID);
-    expect(next.selectedRunByReq[DEMO_REQ_ID]).toBe(DEMO_RUN_KEY);
+    expect(next.selectedTimeByReq[DEMO_REQ_ID]).toBe('2026-12-23T01');
     expect(findBugInState(next.snapshot, DEMO_BUG_KEY)?.bugId).toBe('7897944646');
   });
 
-  it('switching requirement resets group/drawer/search and selects the latest run', () => {
+  it('switching requirement resets group/drawer/search but keeps the default all-time filter', () => {
     let state = stateWith();
     state = appReducer(state, {
       type: 'navigate',
@@ -109,12 +109,29 @@ describe('appReducer', () => {
     expect(state.selectedReqByProject[DEMO_PROJECT_ID]).toBe('req-712374900');
   });
 
-  it('select-run records an explicit run and closes the drawer', () => {
+  it('select-time-bucket stores a date-hour filter and closes the drawer', () => {
     let state = stateWith();
     state = appReducer(state, { type: 'open-bug', bugKey: DEMO_BUG_KEY });
-    const next = appReducer(state, { type: 'select-run', reqId: DEMO_REQ_ID, runKey: '712374811@2026-12-22#manual-1' });
-    expect(next.selectedRunByReq[DEMO_REQ_ID]).toBe('712374811@2026-12-22#manual-1');
+    const next = appReducer(state, { type: 'select-time-bucket', reqId: DEMO_REQ_ID, bucket: '2026-12-22T21' });
+    expect(next.selectedTimeByReq[DEMO_REQ_ID]).toBe('2026-12-22T21');
+    expect(activeTimeBucket(next, DEMO_REQ_ID)).toBe('2026-12-22T21');
     expect(next.drawerBugKey).toBeNull();
+    const all = appReducer(next, { type: 'select-time-bucket', reqId: DEMO_REQ_ID, bucket: null });
+    expect(all.selectedTimeByReq[DEMO_REQ_ID]).toBeUndefined();
+    expect(activeTimeBucket(all, DEMO_REQ_ID)).toBe('all');
+  });
+
+  it('apply-bug applies the accept response immediately without waiting for an SSE snapshot', () => {
+    const state = stateWith();
+    const bug = state.snapshot!.bugs.find((item) => item.bugKey === DEMO_BUG_KEY)!;
+    const next = appReducer(state, {
+      type: 'apply-bug',
+      bug: { ...bug, acceptanceStatus: 'accepted', acceptedAt: '2026-12-25T08:40:29.546Z' },
+    });
+    const updated = next.snapshot!.bugs.find((item) => item.bugKey === DEMO_BUG_KEY)!;
+    expect(updated.acceptanceStatus).toBe('accepted');
+    expect(updated.acceptedAt).toBe('2026-12-25T08:40:29.546Z');
+    expect(next.snapshot!.bugs).toHaveLength(state.snapshot!.bugs.length);
   });
 
   it('closes the drawer and cleans route query when a bug disappears from the new snapshot', () => {
@@ -130,11 +147,12 @@ describe('appReducer', () => {
     expect(next.drawerBugKey).toBeNull();
   });
 
-  it('drops a stale run selection when its run no longer exists', () => {
+  it('drops a stale time bucket when no run exists in it anymore', () => {
     let state = stateWith();
-    state = appReducer(state, { type: 'select-run', reqId: DEMO_REQ_ID, runKey: 'gone' });
+    state = appReducer(state, { type: 'select-time-bucket', reqId: DEMO_REQ_ID, bucket: '2099-01-01T00' });
+    expect(activeTimeBucket(state, DEMO_REQ_ID)).toBe('all');
     const next = appReducer(state, { type: 'snapshot', frame: frame(createDemoSnapshot(), 1) });
-    expect(next.selectedRunByReq[DEMO_REQ_ID]).toBeUndefined();
+    expect(next.selectedTimeByReq[DEMO_REQ_ID]).toBeUndefined();
   });
 
   it('tracks pending refresh, busy keys, dialogs and stream errors with identity on no-ops', () => {

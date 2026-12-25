@@ -474,10 +474,19 @@ export const BUG_GROUPS: Array<{ key: BugGroupKey; warn?: boolean }> = [
   { key: 'ignored' },
 ];
 
+/** A board can be filtered by one runKey or by every runKey in a date-hour bucket. */
+export type RunScope = string | ReadonlySet<string> | null | undefined;
+
+function inRunScope(bug: Bug, scope: RunScope): boolean {
+  if (!scope) return true;
+  if (!bug.runKey) return true;
+  return typeof scope === 'string' ? bug.runKey === scope : scope.has(bug.runKey);
+}
+
 export function groupCounts(
   snapshot: Snapshot,
   reqId: string | null | undefined,
-  runKey: string | null | undefined,
+  runScope: RunScope,
 ): Record<BugGroupKey, number> {
   const counts: Record<BugGroupKey, number> = {
     pending: reqId ? (snapshot.pendingPool[reqId]?.length ?? 0) : 0,
@@ -490,7 +499,7 @@ export function groupCounts(
   if (!reqId) return counts;
   for (const bug of snapshot.bugs) {
     if (bug.requirementId !== reqId) continue;
-    if (runKey && bug.runKey && bug.runKey !== runKey) continue;
+    if (!inRunScope(bug, runScope)) continue;
     counts[bugGroupOf(bug)] += 1;
   }
   return counts;
@@ -499,7 +508,7 @@ export function groupCounts(
 export function bugsForGroup(
   snapshot: Snapshot,
   reqId: string | null | undefined,
-  runKey: string | null | undefined,
+  runScope: RunScope,
   group: BugGroupKey,
   search: string,
 ): Bug[] {
@@ -519,7 +528,7 @@ export function bugsForGroup(
   const byGroup = snapshot.bugs.filter((bug) => {
     if (bug.requirementId !== reqId) return false;
     if (bugGroupOf(bug) !== group) return false;
-    if (runKey && bug.runKey && bug.runKey !== runKey) return false;
+    if (!inRunScope(bug, runScope)) return false;
     return match(bug);
   });
   if (group === 'fixing') {
@@ -582,6 +591,54 @@ export function runsForRequirement(
   return snapshot.runs
     .filter((r) => r.requirementId === reqId)
     .sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt));
+}
+
+export const ALL_TIME_BUCKET = 'all';
+
+export interface TimeBucketSummary {
+  /** `YYYY-MM-DDTHH` in Asia/Shanghai; the unit the board filters by. */
+  value: string;
+  date: string;
+  hour: string;
+  runCount: number;
+}
+
+/** The local date + hour a run started in, e.g. `2026-12-25T15`. */
+export function timeBucketOf(iso: string | number | Date | null | undefined): string {
+  const date = safeDate(iso);
+  if (!date) return '';
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: SHANGHAI,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(date);
+  const byType = Object.fromEntries(parts.map((part) => [part.type, part.value]));
+  return `${byType.year}-${byType.month}-${byType.day}T${byType.hour}`;
+}
+
+/** Distinct date-hour buckets for a run list, newest first, with their run counts. */
+export function timeBucketsForRuns(runs: RunSummary[]): TimeBucketSummary[] {
+  const map = new Map<string, TimeBucketSummary>();
+  for (const run of runs) {
+    const value = timeBucketOf(run.startedAt);
+    if (!value) continue;
+    const [date, hour] = value.split('T');
+    const existing = map.get(value);
+    if (existing) existing.runCount += 1;
+    else if (date && hour) map.set(value, { value, date, hour, runCount: 1 });
+  }
+  return [...map.values()].sort((a, b) => b.value.localeCompare(a.value));
+}
+
+export function timeBucketLabel(value: string, locale: UiLocale = 'zh'): string {
+  if (value === ALL_TIME_BUCKET) return createTranslator(locale)('全部时间');
+  const [date, hour] = value.split('T');
+  if (!date || hour === undefined) return value;
+  const monthDay = formatShortDate(`${date}T00:00:00+08:00`, false, SHANGHAI, locale);
+  return locale === 'en' ? `${monthDay} · ${hour}:00` : `${monthDay} ${hour}时`;
 }
 
 export function projectRuns(snapshot: Snapshot, projectId: string): RunSummary[] {

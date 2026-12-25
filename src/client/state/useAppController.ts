@@ -20,7 +20,7 @@ import { currentHash, parseRoute, routeToHash, type AppRoute, type ProjectTab } 
 import { useI18n } from '../i18n';
 import {
   activeRequirementId,
-  activeRunKey,
+  activeTimeBucket,
   appReducer,
   createInitialState,
   findBugInState,
@@ -38,6 +38,7 @@ import {
   latestRunForRequirement,
   platformShort,
   runSummaryTitle,
+  timeBucketOf,
 } from '../lib/format';
 
 export interface UseAppControllerOptions {
@@ -58,7 +59,7 @@ export interface AppActions {
   openBoard(reqId: string, opts?: { runKey?: string | null; group?: AppState['group']; bugKey?: string }): void;
   openRun(run: RunSummary): void;
   selectRequirement(reqId: string): void;
-  selectRun(reqId: string, runKey: string | null): void;
+  selectTimeBucket(reqId: string, bucket: string | null): void;
   setGroup(group: AppState['group']): void;
   setSearch(search: string): void;
   openBug(bugKey: string): void;
@@ -364,7 +365,7 @@ export function useAppController(api: BugDoctorApi, options: UseAppControllerOpt
         if (!req) return;
         dispatch({ type: 'select-requirement', projectId: req.projectId, reqId });
       },
-      selectRun: (reqId, runKey) => dispatch({ type: 'select-run', reqId, runKey }),
+      selectTimeBucket: (reqId, bucket) => dispatch({ type: 'select-time-bucket', reqId, bucket }),
       setGroup: (group) => dispatch({ type: 'set-group', group }),
       setSearch: (search) => dispatch({ type: 'set-search', search }),
       openBug: (bugKey) => dispatch({ type: 'open-bug', bugKey }),
@@ -409,7 +410,11 @@ export function useAppController(api: BugDoctorApi, options: UseAppControllerOpt
             const result = await api.startManualFix(bugKey, note);
             ok = true;
             if (before && result.runKey) {
-              dispatch({ type: 'select-run', reqId: before.requirementId, runKey: result.runKey });
+              dispatch({
+                type: 'select-time-bucket',
+                reqId: before.requirementId,
+                bucket: timeBucketOf(new Date()),
+              });
               dispatch({ type: 'set-group', group: 'fixing' });
               dispatch({ type: 'close-bug' });
             }
@@ -429,6 +434,7 @@ export function useAppController(api: BugDoctorApi, options: UseAppControllerOpt
           try {
             const result = await api.accept(bugKey);
             ok = true;
+            if (result?.bug) dispatch({ type: 'apply-bug', bug: result.bug });
             toast.success(t('验收已提交：通过'), {
               description:
                 result.transition?.message ?? t('已写回日志并流转飞书；请到 MR/PR 把该 bug 分支合入开发主分支。'),
@@ -446,6 +452,7 @@ export function useAppController(api: BugDoctorApi, options: UseAppControllerOpt
           try {
             const result = await api.accept(bugKey);
             ok = true;
+            if (result?.bug) dispatch({ type: 'apply-bug', bug: result.bug });
             toast.success(t('已重试飞书流转'), {
               description: result.transition?.message ?? t('本地日志与验收结果保持不变。'),
             });
@@ -462,7 +469,13 @@ export function useAppController(api: BugDoctorApi, options: UseAppControllerOpt
           try {
             const bug = await api.reject(bugKey, feedback);
             ok = true;
-            if (bug.runKey) dispatch({ type: 'select-run', reqId: bug.requirementId, runKey: bug.runKey });
+            if (bug.runKey) {
+              dispatch({
+                type: 'select-time-bucket',
+                reqId: bug.requirementId,
+                bucket: timeBucketOf(bug.updatedAt ?? new Date()),
+              });
+            }
             dispatch({ type: 'set-group', group: 'fixing' });
             dispatch({ type: 'close-bug' });
             toast.success(t('验收已提交：不通过'), {
@@ -481,7 +494,13 @@ export function useAppController(api: BugDoctorApi, options: UseAppControllerOpt
           try {
             const bug = await api.addSupplement(bugKey, note);
             ok = true;
-            if (bug.runKey) dispatch({ type: 'select-run', reqId: bug.requirementId, runKey: bug.runKey });
+            if (bug.runKey) {
+              dispatch({
+                type: 'select-time-bucket',
+                reqId: bug.requirementId,
+                bucket: timeBucketOf(bug.updatedAt ?? new Date()),
+              });
+            }
             dispatch({ type: 'set-group', group: 'fixing' });
             dispatch({ type: 'close-bug' });
             toast.success(t('已保存补充说明并重试'), {
@@ -848,5 +867,5 @@ export function useAppController(api: BugDoctorApi, options: UseAppControllerOpt
   return { state, dispatch, api, actions };
 }
 
-export { activeRunKey, latestRunForRequirement, runSummaryTitle };
+export { activeTimeBucket, latestRunForRequirement, runSummaryTitle };
 export type { Bug, DialogState, SettingsSection, Snapshot, Trigger };

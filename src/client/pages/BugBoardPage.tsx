@@ -12,23 +12,27 @@ import { PickOptionLabel } from '../components/PickOptionLabel';
 import { useApp } from '../state/AppContext';
 import { useI18n } from '../i18n';
 import type { MessageKey } from '../i18n/messages';
-import { activeRequirementId, activeRunKey } from '../state/appReducer';
+import { activeRequirementId, activeTimeBucket } from '../state/appReducer';
 import type { Bug, BugGroupKey, Snapshot } from '../types';
 import {
+  ALL_TIME_BUCKET,
   BUG_GROUPS,
   bugGroupLabel,
   bugGroupOf,
   bugsForGroup,
   formatDuration,
   formatRunTrigger,
-  formatRunTitle,
   formatShortDate,
   formatSyncTime,
   groupCounts,
   platformShort,
   runSummaryTitle,
   runsForRequirement,
+  timeBucketLabel,
+  timeBucketsForRuns,
+  timeBucketOf,
 } from '../lib/format';
+import { TimeBucketSelect } from '../components/TimeBucketSelect';
 
 const GROUP_EMPTY: Record<BugGroupKey, { title: MessageKey; description: MessageKey }> = {
   fixing: {
@@ -184,6 +188,76 @@ function RunSummaryCard({
   );
 }
 
+function ScopeSummaryCard({
+  bucket,
+  runs,
+  counts,
+  onOpenRuns,
+}: {
+  bucket: string;
+  runs: Snapshot['runs'];
+  counts: Record<BugGroupKey, number>;
+  onOpenRuns: () => void;
+}) {
+  const { t, tp, locale } = useI18n();
+  const fixed = counts.accepted + counts.acceptance;
+  const awaiting = counts.acceptance;
+  let title = t('没有需要处理的待处理缺陷');
+  if (awaiting > 0) {
+    title = t('{fixed} 个已修复，{awaiting} 个等你验收', { fixed, awaiting });
+  } else if (counts.accepted > 0) {
+    title = t('{fixed} 个已修复，{accepted} 个已通过', { fixed, accepted: counts.accepted });
+  } else if (counts.unfixable > 0) {
+    title = tp('{count} 个缺陷未能修复', counts.unfixable);
+  } else if (fixed > 0) {
+    title = t('{count} 个已修复', { count: fixed });
+  }
+  const scopedBugs = counts.fixing + counts.acceptance + counts.accepted + counts.unfixable + counts.ignored;
+  return (
+    <GlassCard className="summary-card fbd-summary-card" material="clear" data-testid="run-summary">
+      <div className="sum-head">
+        <div>
+          <div className="sum-kicker">
+            {t('时间筛选 · {range}', { range: timeBucketLabel(bucket, locale) })} · {tp('{count} 轮', runs.length)}
+          </div>
+          <div className="sum-title">{title}</div>
+        </div>
+        <div className="sum-stats">
+          <div className="sum-stat is-warn">
+            <b>{counts.acceptance}</b>
+            <span>{t('待验收')}</span>
+          </div>
+          <div className="sum-stat is-ok">
+            <b>{counts.accepted}</b>
+            <span>{t('已通过')}</span>
+          </div>
+          <div className="sum-stat is-error">
+            <b>{counts.unfixable}</b>
+            <span>{t('无法修复')}</span>
+          </div>
+          <div className="sum-stat">
+            <b>{counts.ignored}</b>
+            <span>{t('已忽略')}</span>
+          </div>
+          <div className="sum-stat">
+            <span>
+              {t('共 {count} 个缺陷', { count: scopedBugs })} · {tp('{count} 轮', runs.length)}
+            </span>
+          </div>
+        </div>
+      </div>
+      <div className="branch-row">
+        <span className="caption">{t('按开始时间的小时归组；所选时段内包含多轮时合并显示。')}</span>
+        <span className="right">
+          <ActionButton tone="clear" size="sm" icon={<FolderOpen size={13} />} onClick={onOpenRuns}>
+            {t('运行历史')}
+          </ActionButton>
+        </span>
+      </div>
+    </GlassCard>
+  );
+}
+
 export function BugBoardPage({ projectId }: { projectId: string }) {
   const { state, actions } = useApp();
   const { t, tp, locale } = useI18n();
@@ -195,14 +269,18 @@ export function BugBoardPage({ projectId }: { projectId: string }) {
   const reqId = activeRequirementId(state, project.id);
   const requirement = requirements.find((r) => r.id === reqId) ?? null;
   const allRuns = runsForRequirement(snapshot, reqId);
-  const runKey = activeRunKey(state, reqId);
-  const run = allRuns.find((r) => r.runKey === runKey) ?? null;
+  const bucket = activeTimeBucket(state, reqId);
+  const timeBuckets = timeBucketsForRuns(allRuns);
+  const bucketRuns = bucket === ALL_TIME_BUCKET ? allRuns : allRuns.filter((r) => timeBucketOf(r.startedAt) === bucket);
+  const runScope = bucket === ALL_TIME_BUCKET ? null : new Set(bucketRuns.map((r) => r.runKey));
+  const run = bucket !== ALL_TIME_BUCKET && bucketRuns.length === 1 ? bucketRuns[0] : null;
   const group = state.group;
-  const counts = groupCounts(snapshot, reqId, runKey);
+  const counts = groupCounts(snapshot, reqId, runScope);
   const pendingPool = reqId ? (snapshot.pendingPool[reqId] ?? []) : [];
 
-  const primaryBugs = bugsForGroup(snapshot, reqId, runKey, group, state.search);
-  const extraUnfixable = group === 'acceptance' ? bugsForGroup(snapshot, reqId, runKey, 'unfixable', state.search) : [];
+  const primaryBugs = bugsForGroup(snapshot, reqId, runScope, group, state.search);
+  const extraUnfixable =
+    group === 'acceptance' ? bugsForGroup(snapshot, reqId, runScope, 'unfixable', state.search) : [];
   const pendingState = reqId ? state.pendingRefresh[reqId] : undefined;
   const pendingLoading = pendingState?.status === 'loading';
   const refreshing = pendingLoading;
@@ -212,7 +290,7 @@ export function BugBoardPage({ projectId }: { projectId: string }) {
     actions.openLog(project.id, run.logDir, `${t('日志目录')} · ${run.runKey}`);
   };
 
-  const showUnfilteredEmpty = group !== 'pending' && !run && primaryBugs.length === 0 && extraUnfixable.length === 0;
+  const showUnfilteredEmpty = group !== 'pending' && primaryBugs.length === 0 && extraUnfixable.length === 0;
 
   const emptyCopy = GROUP_EMPTY[group] ?? GROUP_EMPTY.acceptance!;
 
@@ -278,15 +356,29 @@ export function BugBoardPage({ projectId }: { projectId: string }) {
             </div>
 
             {group !== 'pending' && allRuns.length > 0 && (
-              <div className="fbd-status-select fbd-pick-select" data-testid="run-picker">
-                <GlassSelect
-                  label={t('切换诊治轮次')}
-                  value={run?.runKey ?? ''}
-                  options={allRuns.map((item) => ({
-                    value: item.runKey,
-                    label: PickOptionLabel(t('轮次'), formatRunTitle(item, locale)),
-                  }))}
-                  onValueChange={(value) => actions.selectRun(requirement.id, value || null)}
+              <div className="fbd-status-select fbd-pick-select" data-testid="time-picker">
+                <TimeBucketSelect
+                  label={t('筛选时间段')}
+                  value={bucket}
+                  options={[
+                    {
+                      value: ALL_TIME_BUCKET,
+                      text: `${t('时间')} ${t('全部时间')}`,
+                      label: PickOptionLabel(t('时间'), t('全部时间')),
+                    },
+                    ...timeBuckets.map((item) => {
+                      const range = `${timeBucketLabel(item.value, locale)} · ${tp('{count} 轮', item.runCount)}`;
+                      return {
+                        value: item.value,
+                        text: `${t('时间')} ${range}`,
+                        label: PickOptionLabel(t('时间'), range),
+                      };
+                    }),
+                  ]}
+                  onValueChange={(value) =>
+                    actions.selectTimeBucket(requirement.id, value === ALL_TIME_BUCKET ? null : value)
+                  }
+                  triggerTestId="time-bucket-trigger"
                   className="!w-full"
                 />
               </div>
@@ -314,6 +406,13 @@ export function BugBoardPage({ projectId }: { projectId: string }) {
               <span className="fbd-pick-caption">
                 {tp('共拉取 {count} 个待处理缺陷 · 跳过 {skipped}', run.pulledCount ?? run.counts.totalFetched, {
                   skipped: run.skippedCount ?? run.counts.skipped,
+                })}
+              </span>
+            ) : allRuns.length > 0 ? (
+              <span className="fbd-pick-caption">
+                {tp('{count} 轮', bucketRuns.length)} ·{' '}
+                {t('共 {count} 个缺陷', {
+                  count: counts.fixing + counts.acceptance + counts.accepted + counts.unfixable + counts.ignored,
                 })}
               </span>
             ) : (
@@ -344,6 +443,13 @@ export function BugBoardPage({ projectId }: { projectId: string }) {
               )}
               <RunSummaryCard run={run} requirement={requirement} snapshot={snapshot} onOpenLog={openRunLog} />
             </>
+          ) : allRuns.length > 0 ? (
+            <ScopeSummaryCard
+              bucket={bucket}
+              runs={bucketRuns}
+              counts={counts}
+              onOpenRuns={() => actions.openProjectTab(project.id, 'runs')}
+            />
           ) : (
             <GlassCard className="summary-card fbd-summary-card" material="clear">
               <div className="sum-head">
@@ -503,6 +609,11 @@ export function BugBoardPage({ projectId }: { projectId: string }) {
                   path: run.logDir,
                 })}
               </span>
+            </div>
+          ) : allRuns.length > 0 ? (
+            <div className="note-line">
+              <Info size={14} aria-hidden />
+              <span>{t('当前按时间筛选展示全部缺陷；日志与每轮验收分支请到运行历史查看。')}</span>
             </div>
           ) : null}
         </>

@@ -309,6 +309,7 @@ describe('GitOps worktrees (fake exec, never shells out)', () => {
       '-m',
       'Co-Authored-By: Claude Opus 4.7 <noreply@anthropic.com>',
     ]);
+    expect(mergeCall.options.env.SKIP_SIMPLE_GIT_HOOKS).toBe('1');
     expect(calls.some((c) => c.args.includes('--abort'))).toBe(true);
   });
 

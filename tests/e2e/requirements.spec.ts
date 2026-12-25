@@ -293,6 +293,6 @@ test.describe('P2 · 需求与调度', () => {
 
     await gotoApp(page, DEMO_ROUTES.board);
     await assertStable(page.getByRole('combobox', { name: '切换需求' }));
-    await assertStable(page.getByRole('combobox', { name: '切换诊治轮次' }));
+    await assertStable(page.getByRole('combobox', { name: '筛选时间段' }));
   });
 });

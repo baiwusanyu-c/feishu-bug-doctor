@@ -8,8 +8,14 @@ test.describe('P3 / P3b / P4 · 缺陷工作台与验收抽屉', () => {
     await gotoApp(page, DEMO_ROUTES.board);
     await expect(page.getByRole('heading', { name: '缺陷工作台', level: 1 })).toBeVisible();
     await expect(page.getByTestId('run-summary')).toContainText('5 个已修复，3 个等你验收');
+    await expect(page.getByTestId('time-picker')).toContainText('全部时间');
+    // 默认全部时间；选到具体的日期+小时后，才看单轮摘要里的验收分支
+    await page.getByRole('combobox', { name: '筛选时间段' }).click();
+    await page.getByRole('option', { name: /时间 12-23 01时/ }).click();
     await expect(page.getByTestId('run-summary')).toContainText('fix/2026-12-23_id_712374811');
     await expect(page.getByTestId('run-summary')).toContainText('仅本地');
+    await page.getByRole('combobox', { name: '筛选时间段' }).click();
+    await page.getByRole('option', { name: '时间 全部时间' }).click();
     await expect(page.getByTestId('group-tab-acceptance')).toHaveAttribute('aria-selected', 'true');
     await expect(page.getByTestId('group-tab-pending')).toContainText('3');
     await expect(page.getByTestId('group-tab-fixing')).toContainText('2');
@@ -40,6 +46,8 @@ test.describe('P3 / P3b / P4 · 缺陷工作台与验收抽屉', () => {
     await search.fill('');
     await expect(page.locator('[data-group="acceptance"]')).toHaveCount(3);
 
+    await page.getByRole('combobox', { name: '筛选时间段' }).click();
+    await page.getByRole('option', { name: /时间 12-23 01时/ }).click();
     await page.getByTestId('open-run-log').click();
     await expect(page.getByTestId('log-dialog')).toBeVisible();
     await expect(page.getByTestId('doctor-log-json')).toContainText('"schemaVersion": 1');
@@ -86,7 +94,7 @@ test.describe('P3 / P3b / P4 · 缺陷工作台与验收抽屉', () => {
     await expect(reworkRow).toBeVisible();
     await expect(reworkRow).toContainText('返工中');
     await expect(reworkRow).toContainText('返工 ×3');
-    await expect(page.getByTestId('run-picker')).toContainText('手动');
+    await expect(page.getByTestId('time-picker')).toContainText('时');
 
     await page.getByTestId('abort-7897944646').click();
     await expect(page.getByTestId('confirm-dialog')).toBeVisible();
@@ -215,15 +223,15 @@ test.describe('P3 / P3b / P4 · 缺陷工作台与验收抽屉', () => {
     await expect(page.getByRole('option', { name: /需求 #712374811/ })).toBeVisible();
     await page.keyboard.press('Escape');
 
-    const runSelect = page.getByRole('combobox', { name: '切换诊治轮次' });
-    const runPicker = page.getByTestId('run-picker');
-    await runSelect.hover();
+    const timeSelect = page.getByRole('combobox', { name: '筛选时间段' });
+    const timePicker = page.getByTestId('time-picker');
+    await timeSelect.hover();
     await expect
-      .poll(async () => await runSelect.evaluate((el) => getComputedStyle(el).boxShadow))
+      .poll(async () => await timeSelect.evaluate((el) => getComputedStyle(el).boxShadow))
       .toContain('rgba(45, 92, 242, 0.14)');
-    await expect(runPicker).toBeVisible();
-    await runSelect.click();
-    await expect(page.locator('[data-glass-popup]').last()).toContainText('轮次');
+    await expect(timePicker).toBeVisible();
+    await timeSelect.click();
+    await expect(page.locator('[data-glass-popup]').last()).toContainText('全部时间');
     await page.keyboard.press('Escape');
   });
 });

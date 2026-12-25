@@ -6,7 +6,9 @@
  *   - now >= nextFire => catch up ONLY the most recent missed occurrence (bounded by nextFire),
  *     consume it idempotently (consumedOccurrences[triggerId] ring), advance nextFire to the
  *     next occurrence after `now`, set lastRunAt, then call runner.startAutoRun.
- * Duplicate occurrences / existing `<workItemId>@<date>` runs are skipped.
+ * Duplicate occurrences are skipped via consumedOccurrences. A later occurrence on the same
+ * day is a new sweep: it still pulls the latest defect list and starts a new run
+ * (`<workItemId>@<date>#auto-<n>` when the plain date key is already taken).
  */
 import { catchUpOccurrence, nextFire as computeNextFire, formatLocalDate } from './util/rrule-lite.js';
 
@@ -84,10 +86,12 @@ export class Scheduler {
           const req = this.registry.state.requirements.find((r) => r.id === trigger.reqId);
           const timezone = trigger.timezone || this.timezone || 'Asia/Shanghai';
           const date = formatLocalDate(occurrence, timezone);
-          const runKey = req ? `${req.workItemId}@${date}` : null;
+          let runKey = req ? `${req.workItemId}@${date}` : null;
 
           // Consume the occurrence BEFORE starting the run: a crash after this point must not
-          // replay the same occurrence; the run itself is idempotent on runKey.
+          // replay the same occurrence. Occurrence-level dedupe is the only gate here: an
+          // earlier same-day run must not swallow a later occurrence (its defect list may have
+          // changed in the meantime).
           await this._mutateTrigger(trigger.id, (t) => {
             t.nextFire = caught.nextFire;
             t.lastRunAt = occurrence.toISOString();
@@ -99,15 +103,14 @@ export class Scheduler {
           });
 
           if (!req) continue;
-          const already = this.registry.state.runs.some((r) => r.runKey === runKey);
-          if (already) continue;
           if (this.runner && typeof this.runner.startAutoRun === 'function') {
-            await this.runner.startAutoRun({
+            const started = await this.runner.startAutoRun({
               reqId: req.id,
               triggerId: trigger.id,
               occurrenceAt: occurrence.toISOString(),
               date,
             });
+            if (started && typeof started.runKey === 'string' && started.runKey) runKey = started.runKey;
           }
           fired.push({ triggerId: trigger.id, reqId: req.id, runKey, occurrence: occurrence.toISOString() });
         } catch (error) {

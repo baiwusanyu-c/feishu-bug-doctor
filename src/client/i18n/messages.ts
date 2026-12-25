@@ -704,6 +704,16 @@ export const en = {
     'Bugs are pulled by requirement. The MR/PR target branch (development branch) is set here.',
   '粘贴飞书项目需求链接，或直接输入需求 ID。MR/PR 目标分支（开发主分支）会取自这里。':
     'Paste a Feishu Project requirement link or enter its ID. The MR/PR target branch (development branch) comes from here.',
+  // Board date-hour filter
+  全部时间: 'All times',
+  筛选时间段: 'Filter by time range',
+  '时间筛选 · {range}': 'Time filter · {range}',
+  '{count} 轮': '{count} runs',
+  '共 {count} 个缺陷': '{count} bugs',
+  '按开始时间的小时归组；所选时段内包含多轮时合并显示。':
+    'Grouped by the hour a run started; multiple runs in the selected range are combined.',
+  '当前按时间筛选展示全部缺陷；日志与每轮验收分支请到运行历史查看。':
+    'Showing all defects in the selected time range; open Run history for logs and per-run acceptance branches.',
 } as const;
 
 export type MessageKey = keyof typeof en;
@@ -775,4 +785,6 @@ export const pluralForms: Partial<Record<MessageKey, { one: string; other: strin
     other: 'Self-check passed ({rounds} rounds)',
   },
   '返工 ×{count}': { one: 'Rework ×{count}', other: 'Rework ×{count}' },
+  '{count} 轮': { one: '{count} run', other: '{count} runs' },
+  '共 {count} 个缺陷': { one: '{count} bug', other: '{count} bugs' },
 };
