@@ -3,30 +3,28 @@ import { ActionButton } from '../components/ActionButton';
 import { BugDoctorMark } from '../components/BugDoctorMark';
 import { Chip } from '../components/Chip';
 import { EmptyState } from '../components/EmptyState';
+import { LanguageSwitch } from '../components/LanguageSwitch';
 import { useApp } from '../state/AppContext';
+import { useI18n } from '../i18n';
 import type { Project, Snapshot } from '../types';
 import {
   countAwaitingAcceptance,
   formatShortDate,
   formatSyncTime,
   nextRunForTriggers,
+  platformShort,
   projectRuns,
   projectStats,
   projectsWithUpcomingRuns,
 } from '../lib/format';
 
-function platformLabel(project: Project): string {
-  if (project.platform === 'github') return 'GitHub';
-  if (project.platform === 'yunxiao') return '云效';
-  return '仅本地提交';
-}
-
 function ProjectCard({ project, snapshot }: { project: Project; snapshot: Snapshot }) {
   const { actions } = useApp();
+  const { t, locale } = useI18n();
   const stats = projectStats(snapshot, project.id);
   const reqIds = new Set(snapshot.requirements.filter((r) => r.projectId === project.id).map((r) => r.id));
   const triggers = snapshot.triggers.filter((t) => reqIds.has(t.reqId));
-  const next = nextRunForTriggers(triggers, snapshot.now);
+  const next = nextRunForTriggers(triggers, snapshot.now, locale);
   const runs = projectRuns(snapshot, project.id);
   const latestRun = runs[0] ?? null;
   const firstReq = snapshot.requirements.find((r) => r.projectId === project.id) ?? null;
@@ -55,11 +53,11 @@ function ProjectCard({ project, snapshot }: { project: Project; snapshot: Snapsh
         </h2>
         {project.trellisOk ? (
           <Chip tone="green" dot>
-            Trellis {project.trellisVersion ?? '已集成'}
+            Trellis {project.trellisVersion ?? t('已集成')}
           </Chip>
         ) : (
           <Chip tone="red" dot>
-            Trellis 未初始化
+            {t('Trellis 未初始化')}
           </Chip>
         )}
       </div>
@@ -67,28 +65,29 @@ function ProjectCard({ project, snapshot }: { project: Project; snapshot: Snapsh
         {project.path}
       </div>
       <div className="pc-chips">
-        <Chip tone="neutral">{platformLabel(project)}</Chip>
-        <Chip tone="neutral">默认分支 {project.defaultBranch}</Chip>
-        <Chip tone="outline">需求 {stats.requirements}</Chip>
-        {!project.trellisOk && <Chip tone="red">调度已停用</Chip>}
+        <Chip tone="neutral">{platformShort(project.platform, locale)}</Chip>
+        <Chip tone="neutral">{t('默认分支 {branch}', { branch: project.defaultBranch })}</Chip>
+        <Chip tone="outline">{t('需求 {count}', { count: stats.requirements })}</Chip>
+        {!project.trellisOk && <Chip tone="red">{t('调度已停用')}</Chip>}
       </div>
       {project.trellisOk ? (
         next.trigger ? (
           <div className="pc-run">
-            <Clock size={14} aria-hidden /> 下次运行 <b>{next.label}</b>
+            <Clock size={14} aria-hidden /> {t('下次运行')} <b>{next.label}</b>
             {next.hint && <span className="muted">· {next.hint}</span>}
           </div>
         ) : (
           <div className="pc-run">
-            <Clock size={14} aria-hidden /> 未配置触发时间
+            <Clock size={14} aria-hidden /> {t('未配置触发时间')}
           </div>
         )
       ) : (
         <div className="pc-alert">
           <TriangleAlert size={14} aria-hidden />
           <span>
-            未找到 <span className="mono">.trellis/skills/trellis-start</span>。夜间诊治会被门禁拦截，整轮记入
-            not-completed。
+            {t('未找到 {path}。夜间诊治会被门禁拦截，整轮记入 not-completed。', {
+              path: '.trellis/skills/trellis-start',
+            })}
           </span>
         </div>
       )}
@@ -97,28 +96,30 @@ function ProjectCard({ project, snapshot }: { project: Project; snapshot: Snapsh
           <div className="pc-stats">
             <div className="stat is-warn">
               <b>{stats.awaiting}</b>
-              <span>待验收</span>
+              <span>{t('待验收')}</span>
             </div>
             <div className="stat is-info">
               <b>{stats.fixing}</b>
-              <span>修复中</span>
+              <span>{t('修复中')}</span>
             </div>
             <div className="stat is-error">
               <b>{stats.unfixable}</b>
-              <span>无法修复</span>
+              <span>{t('无法修复')}</span>
             </div>
           </div>
         ) : (
-          <div className="pc-stats fbd-pc-stats-empty">还没有诊治记录 · 配一个触发时间，今晚就能开始</div>
+          <div className="pc-stats fbd-pc-stats-empty">{t('还没有诊治记录 · 配一个触发时间，今晚就能开始')}</div>
         )
       ) : null}
       <div className="pc-foot">
         <span className="caption">
           {project.trellisOk
             ? latestRun
-              ? `最近运行 ${formatShortDate(latestRun.startedAt, true)}`
-              : '已关联项目，尚无运行'
-            : '修复 Trellis 集成后再启用调度'}
+              ? t('最近运行 {date}', {
+                  date: formatShortDate(latestRun.startedAt, true, undefined, locale),
+                })
+              : t('已关联项目，尚无运行')
+            : t('修复 Trellis 集成后再启用调度')}
         </span>
         {project.trellisOk ? (
           runs.length > 0 ? (
@@ -130,7 +131,7 @@ function ProjectCard({ project, snapshot }: { project: Project; snapshot: Snapsh
                 boardAction();
               }}
             >
-              进入工作台 →
+              {t('进入工作台 →')}
             </button>
           ) : (
             <button
@@ -141,7 +142,7 @@ function ProjectCard({ project, snapshot }: { project: Project; snapshot: Snapsh
                 actions.openProjectTab(project.id, 'requirements');
               }}
             >
-              配置调度 →
+              {t('配置调度 →')}
             </button>
           )
         ) : (
@@ -151,12 +152,14 @@ function ProjectCard({ project, snapshot }: { project: Project; snapshot: Snapsh
             onClick={(event) => {
               event.stopPropagation();
               actions.openInfo(
-                '修复 Trellis 集成',
-                '在项目根目录执行 trellis init，确认 .trellis/skills/trellis-start、.dsh/skills/trellis-start 与 .dsh/skills/trellis-finish-work 存在，并且 trellis --version 可运行。完成后回到本页，右键体检或重新关联项目即可启用调度。',
+                t('修复 Trellis 集成'),
+                t(
+                  '在项目根目录执行 trellis init，确认 .trellis/skills/trellis-start、.dsh/skills/trellis-start 与 .dsh/skills/trellis-finish-work 存在，并且 trellis --version 可运行。完成后回到本页，右键体检或重新关联项目即可启用调度。',
+                ),
               );
             }}
           >
-            查看修复指引 →
+            {t('查看修复指引 →')}
           </button>
         )}
       </div>
@@ -166,6 +169,7 @@ function ProjectCard({ project, snapshot }: { project: Project; snapshot: Snapsh
 
 export function ProjectsPage() {
   const { state, actions } = useApp();
+  const { t, tp, locale } = useI18n();
   const snapshot = state.snapshot;
   if (!snapshot) return null;
   const awaiting = countAwaitingAcceptance(snapshot);
@@ -173,16 +177,17 @@ export function ProjectsPage() {
   const health = snapshot.health;
   return (
     <div className="fbd-home-page">
-      <header className="fbd-home-hero" aria-label="Bug 医生首页">
+      <header className="fbd-home-hero" aria-label={t('Bug 医生首页')}>
         <div className="fbd-home-top">
           <div className="fbd-home-brand">
             <BugDoctorMark size={64} className="fbd-home-icon" />
             <div>
-              <h1 className="fbd-home-title">Bug 医生</h1>
-              <p className="fbd-home-tagline">夜间自动诊治，早上逐条验收。</p>
+              <h1 className="fbd-home-title">{t('Bug 医生')}</h1>
+              <p className="fbd-home-tagline">{t('夜间自动诊治，早上逐条验收。')}</p>
             </div>
           </div>
           <div className="fbd-home-actions">
+            <LanguageSwitch />
             <ActionButton
               tone="clear"
               size="md"
@@ -190,7 +195,7 @@ export function ProjectsPage() {
               onClick={() => actions.goSettings()}
               data-testid="open-settings"
             >
-              设置
+              {t('设置')}
             </ActionButton>
             <ActionButton
               tone="primary"
@@ -199,7 +204,7 @@ export function ProjectsPage() {
               onClick={() => actions.openAddProject()}
               data-testid="add-project"
             >
-              关联项目
+              {t('关联项目')}
             </ActionButton>
           </div>
         </div>
@@ -207,20 +212,22 @@ export function ProjectsPage() {
           <div className="fbd-home-metrics" data-testid="home-metrics">
             <span className="fbd-home-metric">
               <b>{snapshot.projects.length}</b>
-              <span> 个项目</span>
+              <span> {t('个项目')}</span>
             </span>
             <span className="fbd-home-metric">
-              <span className="fbd-home-metric-pre">今晚 </span>
+              <span className="fbd-home-metric-pre">{t('今晚')} </span>
               <b>{upcoming}</b>
-              <span> 个自动诊治</span>
+              <span> {t('个自动诊治')}</span>
             </span>
             <span className="fbd-home-metric fbd-home-metric-attn" data-testid="home-awaiting-metric">
               <span className="fbd-home-metric-dot" aria-hidden="true" />
               <b>{awaiting}</b>
-              <span> 个待验收</span>
+              <span> {t('个待验收')}</span>
             </span>
           </div>
-          <span className="fbd-home-last-sync">最后同步 {formatSyncTime(snapshot.generatedAt)}</span>
+          <span className="fbd-home-last-sync">
+            {t('最后同步 {time}', { time: formatSyncTime(snapshot.generatedAt, locale) })}
+          </span>
         </div>
       </header>
 
@@ -228,10 +235,10 @@ export function ProjectsPage() {
         <div className="fbd-error-banner" role="alert">
           <TriangleAlert size={16} aria-hidden />
           <div className="fbd-banner-text">
-            <strong>飞书项目凭证已失效</strong>
-            <span>{health.message ?? '上一次调用返回了 401 / 403，拉单与验收流转会暂停。'}</span>{' '}
+            <strong>{t('飞书项目凭证已失效')}</strong>
+            <span>{health.message ?? t('上一次调用返回了 401 / 403，拉单与验收流转会暂停。')}</span>{' '}
             <button type="button" className="link fbd-plain-btn" onClick={() => actions.goSettings('feishu')}>
-              去设置重新验证 →
+              {t('去设置重新验证 →')}
             </button>
           </div>
         </div>
@@ -241,19 +248,21 @@ export function ProjectsPage() {
         <EmptyState
           className="fbd-projects-empty"
           icon={<FolderPlus size={19} aria-hidden />}
-          title="还没有关联项目"
-          description="关联一个本地 Git 项目，绑定飞书需求后就能按时间表自动诊治；每个 bug 的诊断都会写进项目根的 .doctor-log。"
+          title={t('还没有关联项目')}
+          description={t(
+            '关联一个本地 Git 项目，绑定飞书需求后就能按时间表自动诊治；每个 bug 的诊断都会写进项目根的 .doctor-log。',
+          )}
           action={
             <ActionButton tone="primary" size="md" icon={<Plus size={15} />} onClick={() => actions.openAddProject()}>
-              关联第一个项目
+              {t('关联第一个项目')}
             </ActionButton>
           }
         />
       ) : (
         <section aria-labelledby="fbd-projects-heading">
           <div className="fbd-home-list-head">
-            <h2 id="fbd-projects-heading">项目</h2>
-            <span>{snapshot.projects.length} 个</span>
+            <h2 id="fbd-projects-heading">{t('项目')}</h2>
+            <span>{tp('{count} 个项目', snapshot.projects.length)}</span>
             <span className="fbd-home-list-rule" aria-hidden="true" />
           </div>
           <div className="project-grid">
@@ -265,7 +274,7 @@ export function ProjectsPage() {
       )}
 
       <div className="sr-only" aria-live="polite">
-        {awaiting > 0 ? `当前共有 ${awaiting} 个 bug 等待验收。` : '当前没有等待验收的 bug。'}
+        {awaiting > 0 ? tp('当前共有 {count} 个 bug 等待验收。', awaiting) : t('当前没有等待验收的 bug。')}
         <ArrowRight size={12} aria-hidden />
       </div>
     </div>

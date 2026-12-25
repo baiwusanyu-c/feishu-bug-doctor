@@ -2,18 +2,17 @@
 
 English | [简体中文](CONTRIBUTING.zh-CN.md)
 
-Thank you for taking the time to improve Bug doctor. Bug reports, tests, documentation, and focused code changes are all welcome.
+Bug reports, tests, documentation fixes, and small focused patches are welcome.
 
-## Issues and proposals
+## Before you start
 
-- Search existing issues before opening a new one.
-- For a bug report, include the plugin version, DSH version, Node.js and pnpm versions, OS, steps to reproduce, expected and actual behavior, and any relevant non-sensitive output. Screenshots from the UI or run timeline are useful.
-- **Do not paste access tokens, webhook URLs, cookies, or private repository data.** Redact logs before sharing them.
-- For a large change or a new external integration, open an issue first so the scope can be agreed before you write code. Small fixes and documentation updates can go straight to a pull request.
+- Search existing issues first. For a bug report, include the plugin version, DSH and Node versions, your OS, steps to reproduce, and the actual result. Screenshots or run logs help.
+- Remove tokens, webhook URLs, cookies, and private repository data before posting logs.
+- Open an issue before a large change or a new external integration. Small fixes and docs can go straight to a PR.
 
-## Local development
+## Local setup
 
-Requirements: Node.js `>=22.19.0`, pnpm `11.5.1`, and Git. A DSH installation is needed to exercise the plugin inside the host; most host logic and UI work can be tested without it.
+You need Node.js `>=22.19.0`, pnpm `11.5.1`, and Git. You only need DSH installed to test inside the host; most host and UI work runs without it.
 
 ```bash
 git clone https://github.com/baiwusanyu-c/feishu-bug-doctor.git
@@ -21,84 +20,62 @@ cd feishu-bug-doctor
 pnpm install
 ```
 
-`pnpm install` runs the `prepare` script and installs the `simple-git-hooks` hooks. If they are missing, run `pnpm run hooks:install`. In a linked Git worktree the installer is skipped: Git shares one hooks directory with the main checkout.
+`pnpm install` also installs the git hooks. If they are missing, run `pnpm run hooks:install`. Linked worktrees share the main checkout's hooks, so the installer skips them.
 
-| Command                             | What it does                                                                                            |
-| ----------------------------------- | ------------------------------------------------------------------------------------------------------- |
-| `pnpm dev`                          | Standalone UI preview with seeded mock data at `http://127.0.0.1:4173`; it does not touch real projects |
-| `pnpm storybook`                    | Component stories at `http://127.0.0.1:6006`                                                            |
-| `pnpm test`                         | Vitest: host and unit suites                                                                            |
-| `pnpm test:e2e`                     | Playwright end-to-end UI suite; it starts the preview server itself                                     |
-| `pnpm lint`                         | ESLint                                                                                                  |
-| `pnpm typecheck`                    | TypeScript check, no emit                                                                               |
-| `pnpm format` / `pnpm format:check` | Format / verify formatting with Prettier                                                                |
-| `pnpm build:client`                 | Build `dist/client.js`, the client bundle loaded by DSH                                                 |
-| `pnpm gate`                         | Run format:check, lint, typecheck, tests, and the client and Storybook builds                           |
-| `pnpm verify`                       | Run the gate plus the Playwright suite                                                                  |
-| `pnpm pack:verify`                  | Build, `npm pack`, validate the tarball contents and write `dist/*.tgz` + `.sha256`                     |
-| `pnpm changelog`                    | Preview the changelog section for commits since the last tag                                            |
-| `pnpm release`                      | Maintainers: bump with bumpp, commit, tag `v<version>` and push — triggers the release workflow         |
-| `pnpm deps:check` / `deps:update`   | Check / update dependencies with taze                                                                   |
+| Command                             | What it does                                                      |
+| ----------------------------------- | ----------------------------------------------------------------- |
+| `pnpm dev`                          | Standalone preview with mock data at `http://127.0.0.1:4173`      |
+| `pnpm storybook`                    | Component stories at `http://127.0.0.1:6006`                      |
+| `pnpm test`                         | Vitest: host and unit suites                                      |
+| `pnpm test:e2e`                     | Playwright tests; this starts the preview server                  |
+| `pnpm lint` / `pnpm typecheck`      | ESLint and TypeScript                                             |
+| `pnpm format` / `pnpm format:check` | Prettier write / check                                            |
+| `pnpm build:client`                 | Builds `dist/client.js` for DSH                                   |
+| `pnpm gate`                         | Format check, lint, typecheck, tests, client and Storybook builds |
+| `pnpm verify`                       | `gate` plus the Playwright suite                                  |
+| `pnpm pack:verify`                  | Build, `npm pack`, and validate the tarball contents              |
 
-E2E runs against `http://127.0.0.1:4173`. On Windows Playwright is configured to use the installed Chrome by default; set `PW_CHANNEL=chromium` to use Playwright's Chromium instead (install it with `pnpm exec playwright install chromium`).
+Run `pnpm gate` before opening a PR. Run `pnpm verify` when your change touches the UI, and `pnpm pack:verify` when you change the manifest, build, or published files. On Windows, Playwright uses the installed Chrome; set `PW_CHANNEL=chromium` to use Playwright's Chromium instead (run `pnpm exec playwright install chromium` once).
 
-## Project layout and conventions
+## Code and tests
 
-- `src/host/` contains the DSH Host half in plain ESM JavaScript: service contract, scheduler, runner, phases, log store, and platform clients.
-- `src/client/` contains the React 19 + TypeScript UI, its stories, and the standalone preview.
-- `tests/host/`, `tests/unit/` and `tests/scripts/` contain Vitest suites; `tests/e2e/` contains Playwright tests.
-- `scripts/` contains the client bundle builder, commit-message check, packaging validation, changelog and dsh-market helpers.
-- `cordis.patch.yml` declares the DSH bundle and its startup defaults; `bump.config.ts` configures `pnpm release`.
-- `.github/workflows/test.yml` runs unit, quality and e2e checks for PRs and pushes to `main`; `release.yml` publishes a `v*` tag.
+- `src/host/` is the DSH host half in plain ESM JavaScript. `src/client/` is the React 19 + TypeScript UI. Tests live in `tests/host/`, `tests/unit/`, `tests/scripts/`, and `tests/e2e/`.
+- Keep changes focused and follow the surrounding style. Prettier handles formatting (2 spaces, single quotes, trailing commas, LF).
+- Add or update tests for behavior changes. Reproduce a bug with a failing test first. Copy and visual changes can be covered by a story or a focused E2E test.
+- Never call the real Feishu, Codeup, GitHub, or webhook endpoints from tests; use fakes and fixtures.
+- Do not edit generated files such as `dist/`, `storybook-static/`, `playwright-report/`, or `test-results/`. Keep `.doctor-log` records additive and backward-compatible.
+- `src/client/components/liquid-glass/` is vendored code from [bilalgursen/liquid-glass](https://github.com/bilalgursen/liquid-glass) (MIT). Do not reformat or change the engine or shaders; change appearance through its public props, `className`, or `--glass-tint`. Send engine fixes upstream first.
 
-Keep changes focused. Follow the surrounding code style and run Prettier (2 spaces, single quotes, trailing commas, LF line endings).
+## UI copy and language
 
-For behavior changes, add or update tests. Write a regression test that fails on the old behavior before fixing a bug. Copy and styling changes can be covered by Storybook or a focused end-to-end test instead. Never call real Feishu, Codeup, GitHub, or webhook endpoints from tests — use fakes and fixtures.
+The UI supports Chinese and English. Copy lives in `src/client/i18n/messages.ts`: the Chinese string is the key and `en` holds its English translation. Add both languages in one change, and use `tp()` for English plural forms. Do not hardcode new interface text in a component.
 
-Do not edit generated output such as `dist/`, `storybook-static/`, `playwright-report/`, or `test-results/`. Do not commit secrets or personal absolute paths. Keep `.doctor-log` records additive and backward-compatible when changing their schema.
-
-### Liquid Glass components
-
-`src/client/components/liquid-glass/` is a vendored copy of [bilalgursen/liquid-glass](https://github.com/bilalgursen/liquid-glass) (MIT). Do not change, refactor, or reformat the glass engine and shaders; adjust appearance only through public props, `className`, or `--glass-tint`. The directory is excluded from ESLint and Prettier. Send engine fixes upstream first.
+In DSH the active language comes from the shared locale service. In the preview, use the language switch or add `/?lang=en` / `/?lang=zh` to the URL. The E2E tests in `tests/e2e/i18n.spec.ts` cover switching and English copy.
 
 ## Commit messages
 
-`pnpm install` installs a `commit-msg` hook that runs `scripts/check-commit-message.mjs`. The message must start with:
+`pnpm install` adds a `commit-msg` hook. A subject must match:
 
 ```text
 <type>(<scope>): <subject>
 ```
 
-`<scope>` is optional. Accepted types are `feat`, `fix`, `docs`, `style`, `refactor`, `perf`, `test`, `build`, `ci`, `chore`, `types`, `wip`, `release`, `update`, `dx`, and `workflow`. Keep the subject short (1–50 characters), for example:
+`<scope>` is optional. Accepted types are `feat`, `fix`, `docs`, `style`, `refactor`, `perf`, `test`, `build`, `ci`, `chore`, `types`, `wip`, `release`, `update`, `dx`, and `workflow`. Keep the subject under 50 characters.
 
-```text
-fix(host): reuse worktree on rework
-```
+## Pull requests
 
-You can run the same check manually with `pnpm run commit:check`. Release commits are generated by `pnpm release`; their changelog sections come from these messages.
+- Explain the problem and the proposed fix in a few lines.
+- Include tests for new behavior, and a regression test for bug fixes.
+- Run `pnpm gate`, plus `pnpm verify` / `pnpm pack:verify` when relevant.
+- Update the READMEs (both languages) and other user-facing docs when behavior or configuration changes.
+- Check that no secrets, private data, or generated files are included.
 
-## Releases
+Maintainers cut releases with `pnpm release`. See [RELEASE.md](RELEASE.md) for the full flow.
 
-Maintainers cut a release with `pnpm release` (or `pnpm release:rc|patch|minor|major`), which bumps
-`package.json`, commits, tags `v<version>` and pushes. The tag starts `.github/workflows/release.yml`:
-tests, tarball validation, npm publish, changelog + GitHub Release, dsh-market listing and a real
-`dsh plugin add` smoke install. The one-time secrets and the full flow are in
-[RELEASE.md](RELEASE.md) ([简体中文](RELEASE.zh-CN.md)).
+## Security
 
-## Pull request checklist
-
-- [ ] The change is focused and the pull request explains the problem and solution.
-- [ ] Behavior changes include tests that failed before the fix.
-- [ ] `pnpm gate` passes; `pnpm verify` passes when E2E tests are affected.
-- [ ] `pnpm pack:verify` passes when the manifest, bundle, build or files list changes.
-- [ ] UI changes include a story and/or before/after screenshots.
-- [ ] User-visible docs and both README languages are updated when behavior or configuration changes.
-- [ ] No secrets, private data, or generated artifacts are included.
-
-## Security reports
-
-Please do not open a public issue containing a live exploit, token, or private repository details. Use GitHub's private vulnerability reporting for this repository if it is enabled, or contact the maintainer privately via GitHub.
+Do not report a vulnerability in a public issue with an exploitable detail, live token, or private repository content. Use GitHub's private vulnerability reporting if it is enabled, or contact the maintainer privately through GitHub.
 
 ## License
 
-By contributing, you agree that your contributions are licensed under the project's [MIT License](LICENSE).
+By contributing, you agree that your changes are licensed under the [MIT License](LICENSE).

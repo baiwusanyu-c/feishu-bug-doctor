@@ -1,7 +1,9 @@
 import type { MouseEvent, ReactNode } from 'react';
 import { ChevronRight } from 'lucide-react';
 import { useApp } from '../state/AppContext';
+import { useI18n } from '../i18n';
 import { BugDoctorMark } from './BugDoctorMark';
+import { LanguageSwitch } from './LanguageSwitch';
 
 export interface PageHeaderProps {
   /** The current project shown after the home crumb, or the page name for a top-level page. */
@@ -18,6 +20,7 @@ export interface PageHeaderProps {
  */
 export function PageHeader({ context, title, subtitle, meta, actions }: PageHeaderProps) {
   const { actions: appActions } = useApp();
+  const { t } = useI18n();
 
   const goHome = (event: MouseEvent<HTMLAnchorElement>): void => {
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
@@ -27,10 +30,10 @@ export function PageHeader({ context, title, subtitle, meta, actions }: PageHead
 
   return (
     <header className="fbd-page-head" data-testid="page-header">
-      <nav className="fbd-crumbs" aria-label="面包屑">
-        <a className="fbd-crumb-home" href="#/projects" aria-label="返回 Bug 医生首页" onClick={goHome}>
+      <nav className="fbd-crumbs" aria-label={t('面包屑')}>
+        <a className="fbd-crumb-home" href="#/projects" aria-label={t('返回 Bug 医生首页')} onClick={goHome}>
           <BugDoctorMark size={22} className="fbd-crumb-icon" />
-          <span>Bug 医生</span>
+          <span>{t('Bug 医生')}</span>
         </a>
         <span className="fbd-crumb-sep" aria-hidden="true">
           <ChevronRight size={15} />
@@ -46,7 +49,10 @@ export function PageHeader({ context, title, subtitle, meta, actions }: PageHead
           {subtitle ? <p className="fbd-page-sub">{subtitle}</p> : null}
           {meta ? <div className="meta-line fbd-page-meta">{meta}</div> : null}
         </div>
-        {actions ? <div className="fbd-page-head-actions">{actions}</div> : null}
+        <div className="fbd-page-head-actions">
+          <LanguageSwitch />
+          {actions}
+        </div>
       </div>
     </header>
   );

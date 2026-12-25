@@ -10,13 +10,17 @@ import { PageHeader } from '../components/PageHeader';
 import { ProjectTabs } from '../components/ProjectTabs';
 import { PickOptionLabel } from '../components/PickOptionLabel';
 import { useApp } from '../state/AppContext';
+import { useI18n } from '../i18n';
+import type { MessageKey } from '../i18n/messages';
 import { activeRequirementId, activeRunKey } from '../state/appReducer';
-import type { Bug, Snapshot } from '../types';
+import type { Bug, BugGroupKey, Snapshot } from '../types';
 import {
   BUG_GROUPS,
+  bugGroupLabel,
   bugGroupOf,
   bugsForGroup,
   formatDuration,
+  formatRunTrigger,
   formatRunTitle,
   formatShortDate,
   formatSyncTime,
@@ -26,7 +30,7 @@ import {
   runsForRequirement,
 } from '../lib/format';
 
-const GROUP_EMPTY: Record<string, { title: string; description: string }> = {
+const GROUP_EMPTY: Record<BugGroupKey, { title: MessageKey; description: MessageKey }> = {
   fixing: {
     title: '现在没有正在修复的 bug',
     description: '手动诊治或夜间触发开始后，worktree、修复会话和自检进度会实时出现在这里。',
@@ -63,10 +67,11 @@ function PendingSummaryCard({
   requirement: { workItemId: string; title: string };
   snapshot: Snapshot;
 }) {
+  const { t, tp } = useI18n();
   const project = snapshot.projects.find(
     (p) => p.id === snapshot.requirements.find((r) => r.workItemId === requirement.workItemId)?.projectId,
   );
-  const pendingStatus = project?.statusMapping.pending ?? '待处理';
+  const pendingStatus = project?.statusMapping.pending ?? t('待处理');
   return (
     <GlassCard
       className="summary-card fbd-summary-card fbd-pending-summary"
@@ -75,18 +80,16 @@ function PendingSummaryCard({
     >
       <div className="sum-head">
         <div>
-          <div className="sum-kicker">需求级实时池 · 不属于任何轮次</div>
-          <div className="sum-title">{pool.length} 个 bug 还没有开始修复</div>
+          <div className="sum-kicker">{t('需求级实时池 · 不属于任何轮次')}</div>
+          <div className="sum-title">{tp('{count} 个 bug 还没有开始修复', pool.length)}</div>
         </div>
         <Chip tone="brand" dot>
-          来自飞书 · {pendingStatus}
+          {t('来自飞书 · {status}', { status: pendingStatus })}
         </Chip>
       </div>
       <div className="branch-row">
-        <span>
-          筛选：飞书 <b>{pendingStatus}</b> · 无 worktree · 无诊治日志
-        </span>
-        <span>点某行「立即诊治」只修这一个 bug，不启动整轮；夜间自动诊治照常。</span>
+        <span>{t('筛选：飞书 {status} · 无 worktree · 无诊治日志', { status: pendingStatus })}</span>
+        <span>{t('点某行「立即诊治」只修这一个 bug，不启动整轮；夜间自动诊治照常。')}</span>
       </div>
     </GlassCard>
   );
@@ -103,59 +106,67 @@ function RunSummaryCard({
   snapshot: Snapshot;
   onOpenLog: () => void;
 }) {
+  const { t, tp, locale } = useI18n();
   const mergedCount = snapshot.bugs.filter(
     (bug) => bug.runKey === run.runKey && bug.branchMergedIntoAcceptance && bugGroupOf(bug) !== 'ignored',
   ).length;
-  const triggerText = run.trigger === 'auto' ? '自动触发' : run.trigger === 'manual' ? '手动触发' : '返工触发';
+  const triggerText = formatRunTrigger(run.trigger, locale);
   return (
     <GlassCard className="summary-card fbd-summary-card" material="clear" data-testid="run-summary">
       <div className="sum-head">
         <div>
           <div className="sum-kicker">
-            本轮诊治 · {formatShortDate(run.startedAt, true)} · {triggerText}
+            {t('本轮诊治 · {date} · {trigger}', {
+              date: formatShortDate(run.startedAt, true, undefined, locale),
+              trigger: triggerText,
+            })}
           </div>
-          <div className="sum-title">{runSummaryTitle(run)}</div>
+          <div className="sum-title">{runSummaryTitle(run, locale)}</div>
         </div>
         <div className="sum-stats">
           <div className="sum-stat is-ok">
             <b>{run.counts.fixed}</b>
-            <span>已修复</span>
+            <span>{t('已修复')}</span>
           </div>
           <div className="sum-stat is-warn">
             <b>{run.counts.awaitingAcceptance}</b>
-            <span>待验收</span>
+            <span>{t('待验收')}</span>
           </div>
           <div className="sum-stat is-error">
             <b>{run.counts.notCompleted}</b>
-            <span>无法修复</span>
+            <span>{t('无法修复')}</span>
           </div>
           <div className="sum-stat">
             <b>{run.counts.skipped}</b>
-            <span>跳过</span>
+            <span>{t('跳过')}</span>
           </div>
           <div className="sum-stat">
             <span>
-              耗时 <span className="dur">{formatDuration(run.durationMs)}</span>
+              {t('耗时')} <span className="dur">{formatDuration(run.durationMs)}</span>
             </span>
           </div>
         </div>
       </div>
       <div className="branch-row">
         <span className="label">
-          <GitMerge size={14} aria-hidden /> 验收分支
+          <GitMerge size={14} aria-hidden /> {t('验收分支')}
         </span>
         {run.acceptanceBranch ? (
           <>
             <span className="branch-code">{run.acceptanceBranch}</span>
             <Chip tone="neutral" icon={<LockKeyhole size={11} aria-hidden />}>
-              仅本地
+              {t('仅本地')}
             </Chip>
             <span className="caption">
-              {mergedCount} 个 bug 分支已合入 · MR 目标 {requirement.developmentBranch}
+              {tp('{count} 个 bug 分支已合入 · MR 目标 {branch}', mergedCount, {
+                branch: requirement.developmentBranch,
+              })}
             </span>
           </>
         ) : (
-          <span className="caption">{run.gateError ? '门禁失败，本轮未生成验收分支' : '本轮没有产出可验收的提交'}</span>
+          <span className="caption">
+            {run.gateError ? t('门禁失败，本轮未生成验收分支') : t('本轮没有产出可验收的提交')}
+          </span>
         )}
         <span className="right">
           <ActionButton
@@ -165,7 +176,7 @@ function RunSummaryCard({
             onClick={onOpenLog}
             data-testid="open-run-log"
           >
-            日志目录
+            {t('日志目录')}
           </ActionButton>
         </span>
       </div>
@@ -175,6 +186,7 @@ function RunSummaryCard({
 
 export function BugBoardPage({ projectId }: { projectId: string }) {
   const { state, actions } = useApp();
+  const { t, tp, locale } = useI18n();
   const snapshot = state.snapshot;
   if (!snapshot) return null;
   const project = snapshot.projects.find((p) => p.id === projectId);
@@ -197,7 +209,7 @@ export function BugBoardPage({ projectId }: { projectId: string }) {
 
   const openRunLog = (): void => {
     if (!run) return;
-    actions.openLog(project.id, run.logDir, `日志目录 · ${run.runKey}`);
+    actions.openLog(project.id, run.logDir, `${t('日志目录')} · ${run.runKey}`);
   };
 
   const showUnfilteredEmpty = group !== 'pending' && !run && primaryBugs.length === 0 && extraUnfixable.length === 0;
@@ -208,22 +220,26 @@ export function BugBoardPage({ projectId }: { projectId: string }) {
     <>
       <PageHeader
         context={project.title}
-        title="缺陷工作台"
+        title={t('缺陷工作台')}
         meta={
           <>
             <span className="path">{project.path}</span>
             <span className="dotsep" />
             {project.trellisOk ? (
               <Chip tone="green" dot>
-                Trellis {project.trellisVersion ?? '已集成'}
+                Trellis {project.trellisVersion ?? t('已集成')}
               </Chip>
             ) : (
               <Chip tone="red" dot>
-                Trellis 未初始化
+                {t('Trellis 未初始化')}
               </Chip>
             )}
-            <Chip tone="neutral">{platformShort(project.platform)}</Chip>
-            {requirement && <Chip tone="neutral">开发主分支 {requirement.developmentBranch}</Chip>}
+            <Chip tone="neutral">{platformShort(project.platform, locale)}</Chip>
+            {requirement && (
+              <Chip tone="neutral">
+                {t('开发主分支')} {requirement.developmentBranch}
+              </Chip>
+            )}
           </>
         }
       />
@@ -233,11 +249,13 @@ export function BugBoardPage({ projectId }: { projectId: string }) {
       {requirements.length === 0 || !requirement ? (
         <EmptyState
           icon={<GitBranch size={19} aria-hidden />}
-          title="还没有关联需求"
-          description="缺陷是按需求拉取的。先去「需求与调度」绑定一个飞书需求并选择开发主分支，待处理缺陷才会出现在工作台。"
+          title={t('还没有关联需求')}
+          description={t(
+            '缺陷是按需求拉取的。先去「需求与调度」绑定一个飞书需求并选择开发主分支，待处理缺陷才会出现在工作台。',
+          )}
           action={
             <ActionButton tone="primary" size="md" onClick={() => actions.openProjectTab(project.id, 'requirements')}>
-              去添加需求
+              {t('去添加需求')}
             </ActionButton>
           }
         />
@@ -246,11 +264,11 @@ export function BugBoardPage({ projectId }: { projectId: string }) {
           <div className="pickbar fbd-pickbar">
             <div className="fbd-status-select fbd-pick-select fbd-pick-select--wide" data-testid="requirement-picker">
               <GlassSelect
-                label="切换需求"
+                label={t('切换需求')}
                 value={requirement.id}
                 options={requirements.map((item) => ({
                   value: item.id,
-                  label: PickOptionLabel('需求', `#${item.workItemId} · ${item.title}`),
+                  label: PickOptionLabel(t('需求'), `#${item.workItemId} · ${item.title}`),
                 }))}
                 onValueChange={(value) => {
                   if (value) actions.selectRequirement(value);
@@ -262,11 +280,11 @@ export function BugBoardPage({ projectId }: { projectId: string }) {
             {group !== 'pending' && allRuns.length > 0 && (
               <div className="fbd-status-select fbd-pick-select" data-testid="run-picker">
                 <GlassSelect
-                  label="切换诊治轮次"
+                  label={t('切换诊治轮次')}
                   value={run?.runKey ?? ''}
                   options={allRuns.map((item) => ({
                     value: item.runKey,
-                    label: PickOptionLabel('轮次', formatRunTitle(item)),
+                    label: PickOptionLabel(t('轮次'), formatRunTitle(item, locale)),
                   }))}
                   onValueChange={(value) => actions.selectRun(requirement.id, value || null)}
                   className="!w-full"
@@ -276,7 +294,11 @@ export function BugBoardPage({ projectId }: { projectId: string }) {
 
             {group === 'pending' ? (
               <div className="fbd-refresh-btn" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <span className="caption">最近同步 {formatSyncTime(snapshot.pendingSyncedAt[requirement.id])}</span>
+                <span className="caption">
+                  {t('最近同步 {time}', {
+                    time: formatSyncTime(snapshot.pendingSyncedAt[requirement.id], locale),
+                  })}
+                </span>
                 <ActionButton
                   tone="clear"
                   size="sm"
@@ -285,16 +307,17 @@ export function BugBoardPage({ projectId }: { projectId: string }) {
                   onClick={() => actions.refreshPending(requirement.id, true)}
                   data-testid="refresh-pending"
                 >
-                  刷新待处理
+                  {t('刷新待处理')}
                 </ActionButton>
               </div>
             ) : run ? (
               <span className="fbd-pick-caption">
-                共拉取 {run.pulledCount ?? run.counts.totalFetched} 个待处理缺陷 · 跳过{' '}
-                {run.skippedCount ?? run.counts.skipped}
+                {tp('共拉取 {count} 个待处理缺陷 · 跳过 {skipped}', run.pulledCount ?? run.counts.totalFetched, {
+                  skipped: run.skippedCount ?? run.counts.skipped,
+                })}
               </span>
             ) : (
-              <span className="fbd-pick-caption">还没有诊治记录</span>
+              <span className="fbd-pick-caption">{t('还没有诊治记录')}</span>
             )}
           </div>
 
@@ -307,11 +330,14 @@ export function BugBoardPage({ projectId }: { projectId: string }) {
                   <TriangleAlert size={16} aria-hidden />
                   <div className="fbd-banner-text">
                     <strong>
-                      门禁未通过 · {run.gateError.title}（{run.gateError.code}）
+                      {t('门禁未通过 · {title}（{code}）', {
+                        title: run.gateError.title,
+                        code: run.gateError.code,
+                      })}
                     </strong>
                     <span>{run.gateError.message}</span>{' '}
                     <button type="button" className="link fbd-plain-btn" onClick={openRunLog}>
-                      查看本轮日志 →
+                      {t('查看本轮日志 →')}
                     </button>
                   </div>
                 </div>
@@ -322,17 +348,17 @@ export function BugBoardPage({ projectId }: { projectId: string }) {
             <GlassCard className="summary-card fbd-summary-card" material="clear">
               <div className="sum-head">
                 <div>
-                  <div className="sum-kicker">需求级实时池 · 不属于任何轮次</div>
+                  <div className="sum-kicker">{t('需求级实时池 · 不属于任何轮次')}</div>
                   <div className="sum-title">
-                    {counts.pending > 0 ? `${counts.pending} 个 bug 还没有开始修复` : '还没有诊治记录'}
+                    {counts.pending > 0 ? tp('{count} 个 bug 还没有开始修复', counts.pending) : t('还没有诊治记录')}
                   </div>
                 </div>
                 <Chip tone="brand" dot>
-                  来自飞书 · {project.statusMapping.pending}
+                  {t('来自飞书 · {status}', { status: project.statusMapping.pending })}
                 </Chip>
               </div>
               <div className="branch-row">
-                <span>还可以对「待修复」里的单个 bug 点「立即诊治」，只修这一个，不会启动整轮。</span>
+                <span>{t('还可以对「待修复」里的单个 bug 点「立即诊治」，只修这一个，不会启动整轮。')}</span>
                 <span className="right">
                   {counts.pending > 0 && (
                     <ActionButton
@@ -341,7 +367,7 @@ export function BugBoardPage({ projectId }: { projectId: string }) {
                       onClick={() => actions.setGroup('pending')}
                       data-testid="open-pending-from-summary"
                     >
-                      查看待修复
+                      {t('查看待修复')}
                     </ActionButton>
                   )}
                 </span>
@@ -349,7 +375,7 @@ export function BugBoardPage({ projectId }: { projectId: string }) {
             </GlassCard>
           )}
 
-          <div className="group-tabs fbd-group-tabs" role="tablist" aria-label="缺陷分组">
+          <div className="group-tabs fbd-group-tabs" role="tablist" aria-label={t('缺陷分组')}>
             {BUG_GROUPS.map((item) => {
               const selected = group === item.key;
               return (
@@ -363,7 +389,7 @@ export function BugBoardPage({ projectId }: { projectId: string }) {
                   data-testid={`group-tab-${item.key}`}
                   data-count={counts[item.key]}
                 >
-                  {item.label} <span className="cnt">{counts[item.key]}</span>
+                  {bugGroupLabel(item.key, locale)} <span className="cnt">{counts[item.key]}</span>
                 </button>
               );
             })}
@@ -371,8 +397,8 @@ export function BugBoardPage({ projectId }: { projectId: string }) {
               <div className="fbd-search fbd-search-wide">
                 <AppInput
                   size="sm"
-                  aria-label="搜索标题或 bug id"
-                  placeholder="搜索标题或 bug id"
+                  aria-label={t('搜索标题或 bug id')}
+                  placeholder={t('搜索标题或 bug id')}
                   start={<Search size={14} aria-hidden />}
                   clearable={false}
                   value={state.search}
@@ -387,14 +413,14 @@ export function BugBoardPage({ projectId }: { projectId: string }) {
             <div className="fbd-error-banner" role="alert">
               <TriangleAlert size={15} aria-hidden />
               <div className="fbd-banner-text">
-                <strong>待修复池刷新失败</strong>
-                <span>{pendingState.error ?? '请稍后重试。'}</span>{' '}
+                <strong>{t('待修复池刷新失败')}</strong>
+                <span>{pendingState.error ?? t('请稍后重试。')}</span>{' '}
                 <button
                   type="button"
                   className="link fbd-plain-btn"
                   onClick={() => void actions.refreshPending(requirement.id, true)}
                 >
-                  再试一次
+                  {t('再试一次')}
                 </button>
               </div>
             </div>
@@ -406,13 +432,15 @@ export function BugBoardPage({ projectId }: { projectId: string }) {
             <EmptyState
               className="fbd-board-empty"
               icon={<GitBranch size={19} aria-hidden />}
-              title={emptyCopy.title}
+              title={t(emptyCopy.title)}
               description={
                 group === 'pending' && pendingLoading
-                  ? '正在从飞书拉取待处理缺陷…'
+                  ? t('正在从飞书拉取待处理缺陷…')
                   : group === 'acceptance' && counts.pending > 0
-                    ? `待验收组暂时没有 bug；待修复池里还有 ${counts.pending} 个。`
-                    : emptyCopy.description
+                    ? t('待验收组暂时没有 bug；待修复池里还有 {count} 个。', {
+                        count: counts.pending,
+                      })
+                    : t(emptyCopy.description)
               }
               action={
                 group === 'acceptance' && counts.pending > 0 ? (
@@ -422,7 +450,7 @@ export function BugBoardPage({ projectId }: { projectId: string }) {
                     onClick={() => actions.setGroup('pending')}
                     data-testid="go-pending-empty"
                   >
-                    去待修复（{counts.pending}）
+                    {t('去待修复（{count}）', { count: counts.pending })}
                   </ActionButton>
                 ) : showUnfilteredEmpty && allRuns.length === 0 ? (
                   <ActionButton
@@ -430,7 +458,7 @@ export function BugBoardPage({ projectId }: { projectId: string }) {
                     size="sm"
                     onClick={() => actions.openProjectTab(project.id, 'requirements')}
                   >
-                    去配置调度
+                    {t('去配置调度')}
                   </ActionButton>
                 ) : null
               }
@@ -447,8 +475,8 @@ export function BugBoardPage({ projectId }: { projectId: string }) {
             <>
               <div className="zone-title fbd-zone-title">
                 <TriangleAlert size={14} aria-hidden style={{ color: 'var(--dsw-alias-state-warn-primary)' }} />
-                无法修复 <span className="cnt">{extraUnfixable.length}</span>
-                <span className="hint">写清原因，可补充说明后重试</span>
+                {t('无法修复')} <span className="cnt">{extraUnfixable.length}</span>
+                <span className="hint">{t('写清原因，可补充说明后重试')}</span>
               </div>
               <div className="bug-list">
                 {extraUnfixable.map((bug) => (
@@ -462,15 +490,18 @@ export function BugBoardPage({ projectId }: { projectId: string }) {
             <div className="note-line">
               <Info size={14} aria-hidden />
               <span>
-                「立即诊治」只在待修复行出现：它是一次 bug 级手动诊治，只跑这一个 bug
-                的完整流水线；不等同于整轮开跑。已进入队列 / 修复中 / 已完成 / 忽略 / 跳过的 bug 不在这个池里。
+                {t(
+                  '「立即诊治」只在待修复行出现：它是一次 bug 级手动诊治，只跑这一个 bug 的完整流水线；不等同于整轮开跑。已进入队列 / 修复中 / 已完成 / 忽略 / 跳过的 bug 不在这个池里。',
+                )}
               </span>
             </div>
           ) : run ? (
             <div className="note-line">
               <FolderOpen size={14} aria-hidden />
               <span>
-                本轮日志：<code>{run.logDir}</code> · 验收结果写回这里；下轮诊治据此决定跳过或返工。
+                {t('本轮日志：{path} · 验收结果写回这里；下轮诊治据此决定跳过或返工。', {
+                  path: run.logDir,
+                })}
               </span>
             </div>
           ) : null}

@@ -1,19 +1,15 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import { Stethoscope } from 'lucide-react';
 import { BugDoctorApp } from './App';
 import { createHttpBugDoctorApi } from './api';
 import { createDirectoryPicker, desktopDirectoryPicker, type PickDirectory } from './directory-picker';
+import { dictionaries, normalizeUiLocale, type Translate } from './i18n';
 import { countAwaitingAcceptance } from './lib/format';
 import cssText from './styles/styles.css?inline';
 import type { Snapshot } from './types';
 
 const NS = 'feishuBugDoctor';
-const api = createHttpBugDoctorApi();
-
-const DICTS = {
-  zh: { panel: 'Bug 医生' },
-  en: { panel: 'Bug doctor' },
-};
+let api = createHttpBugDoctorApi();
 
 function BugDoctorIcon({ size = 18 }: { size?: number; active?: boolean }) {
   return (
@@ -69,7 +65,10 @@ interface ClientContext {
   };
   locale: {
     register(ns: string, dicts: Record<string, Record<string, string>>): () => void;
-    bind(ns: string): (key: string) => string;
+    bind(ns: string): (key: string, params?: Record<string, unknown>) => string;
+    getSnapshot(): { active: string };
+    subscribe(listener: () => void): () => void;
+    setLocale(id: string): void;
   };
   /** Built-in workspace UI service from @deepseek-ai/dsh-client-ui-workspace. */
   uiWorkspace: {
@@ -78,12 +77,19 @@ interface ClientContext {
 }
 
 export function apply(ctx: ClientContext): void {
+  const subscribeLocale = (onChange: () => void): (() => void) => ctx.locale.subscribe(onChange);
+  const getLocaleSnapshot = () => ctx.locale.getSnapshot();
+  ctx.effect(() => ctx.locale.register(NS, dictionaries), 'feishu-bug-doctor: dictionaries');
+  const t = ctx.locale.bind(NS);
   // Same chooser as DSH's own "Add workspace": the Electron preload bridge when the local
   // Desktop surface exposes it, otherwise the Host-native picker through uiWorkspace.
-  const pickDirectory: PickDirectory = createDirectoryPicker({
-    desktop: desktopDirectoryPicker(),
-    uiWorkspace: ctx.uiWorkspace,
-  });
+  const pickDirectory: PickDirectory = createDirectoryPicker(
+    {
+      desktop: desktopDirectoryPicker(),
+      uiWorkspace: ctx.uiWorkspace,
+    },
+    t('当前环境没有可用的系统文件夹选择器，请直接输入项目文件夹的绝对路径。'),
+  );
 
   ctx.effect(() => {
     const style = document.createElement('style');
@@ -95,15 +101,8 @@ export function apply(ctx: ClientContext): void {
     };
   }, 'feishu-bug-doctor: styles');
 
-  ctx.effect(
-    () =>
-      ctx.locale.register(NS, {
-        zh: DICTS.zh,
-        en: DICTS.en,
-      }),
-    'feishu-bug-doctor: dictionaries',
-  );
-  const t = ctx.locale.bind(NS);
+  const translate = t as Translate;
+  api = createHttpBugDoctorApi({ translate: t });
 
   ctx.slots.inject('sidebar.panellist', () =>
     ctx.slots.register(
@@ -112,7 +111,7 @@ export function apply(ctx: ClientContext): void {
         id: 'feishu-bug-doctor',
         order: 36,
         locale: NS,
-        label: () => t('panel'),
+        label: () => t('Bug 医生'),
       },
       BugDoctorIcon,
     ),
@@ -135,7 +134,16 @@ export function apply(ctx: ClientContext): void {
         locale: NS,
       },
       function BugDoctorPage() {
-        return <BugDoctorApp api={api} pickDirectory={pickDirectory} />;
+        const locale = useSyncExternalStore(subscribeLocale, getLocaleSnapshot, getLocaleSnapshot);
+        return (
+          <BugDoctorApp
+            api={api}
+            pickDirectory={pickDirectory}
+            locale={normalizeUiLocale(locale.active)}
+            translate={translate}
+            onLocaleChange={(next) => ctx.locale.setLocale(next)}
+          />
+        );
       },
     ),
   );

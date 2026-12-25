@@ -17,6 +17,7 @@ import {
   type VerifyResult,
 } from '../types';
 import { currentHash, parseRoute, routeToHash, type AppRoute, type ProjectTab } from '../lib/route';
+import { useI18n } from '../i18n';
 import {
   activeRequirementId,
   activeRunKey,
@@ -29,7 +30,15 @@ import {
   type DialogState,
   type SettingsSection,
 } from './appReducer';
-import { bugChip, formatSyncTime, latestRunForRequirement, runSummaryTitle } from '../lib/format';
+import {
+  bugChip,
+  describeTrigger,
+  formatShortDate,
+  formatSyncTime,
+  latestRunForRequirement,
+  platformShort,
+  runSummaryTitle,
+} from '../lib/format';
 
 export interface UseAppControllerOptions {
   initialSnapshot?: Snapshot | null;
@@ -121,6 +130,7 @@ function isStale(error: unknown): boolean {
 }
 
 export function useAppController(api: BugDoctorApi, options: UseAppControllerOptions = {}): AppController {
+  const { locale, t, tp } = useI18n();
   const { initialSnapshot = null, initialRoute, initialDialog = null, syncHash = true } = options;
   const resolvedRoute = initialRoute ?? (syncHash ? parseRoute(currentHash()) : { page: 'projects' as const });
   const [state, dispatch] = useReducer(
@@ -237,7 +247,7 @@ export function useAppController(api: BugDoctorApi, options: UseAppControllerOpt
 
     const presentError = (error: unknown, fallback: string): void => {
       if (isStale(error)) {
-        toast.info('列表已更新', { description: '数据刚刚被其他操作刷新，已为你重新读取。' });
+        toast.info(t('列表已更新'), { description: t('数据刚刚被其他操作刷新，已为你重新读取。') });
         dispatch({ type: 'stale' });
         return;
       }
@@ -252,45 +262,60 @@ export function useAppController(api: BugDoctorApi, options: UseAppControllerOpt
         case 'removeProject': {
           const project = snap?.projects.find((p) => p.id === action.projectId);
           return {
-            title: '移出项目？',
-            description: `只会删除插件里对「${project?.title ?? '该项目'}」的关联记录；源码、日志和 worktree 都不会被删除。`,
-            confirmLabel: '确认移出',
+            title: t('移出项目？'),
+            description: t('只会删除插件里对「{title}」的关联记录；源码、日志和 worktree 都不会被删除。', {
+              title: project?.title ?? t('该项目'),
+            }),
+            confirmLabel: t('确认移出'),
             tone: 'danger',
           };
         }
         case 'removeRequirement': {
           const req = snap?.requirements.find((r) => r.id === action.requirementId);
           return {
-            title: '解绑需求？',
-            description: `解绑 #${req?.workItemId ?? ''} ${req?.title ?? ''} 后不再拉取新缺陷、也不会再触发调度；历史日志与已有分支保持不变。`,
-            confirmLabel: '解绑需求',
+            title: t('解绑需求？'),
+            description: t('解绑 #{id} {title} 后不再拉取新缺陷、也不会再触发调度；历史日志与已有分支保持不变。', {
+              id: req?.workItemId ?? '',
+              title: req?.title ?? '',
+            }),
+            confirmLabel: t('解绑需求'),
             tone: 'danger',
           };
         }
         case 'abortFix': {
           const bug = findBugInState(snap, action.bugKey);
           return {
-            title: '终止本次诊治？',
-            description: `将取消 ${bug ? `#${bug.bugId}「${bug.title}」` : '该缺陷'} 的修复会话，未提交的改动留在 worktree 中。这个 bug 会标为「中断」，可稍后重试。`,
-            confirmLabel: '终止诊治',
+            title: t('终止本次诊治？'),
+            description: bug
+              ? t(
+                  '将取消 #{id}「{title}」的修复会话，未提交的改动留在 worktree 中。这个 bug 会标为「中断」，可稍后重试。',
+                  { id: bug.bugId, title: bug.title },
+                )
+              : t('将取消该缺陷的修复会话，未提交的改动留在 worktree 中。这个 bug 会标为「中断」，可稍后重试。'),
+            confirmLabel: t('终止诊治'),
             tone: 'danger',
           };
         }
         case 'cleanupWorktree': {
           const bug = findBugInState(snap, action.bugKey);
           return {
-            title: '清理 worktree？',
-            description: `将删除 ${bug?.worktree ?? '该 bug 的 worktree'} 目录；分支 fix/bug-${bug?.bugId ?? ''} 与 MR 记录会保留。确认 MR 已合并后再清理。`,
-            confirmLabel: '清理 worktree',
+            title: t('清理 worktree？'),
+            description: t('将删除 {path} 目录；分支 fix/bug-{id} 与 MR 记录会保留。确认 MR 已合并后再清理。', {
+              path: bug?.worktree ?? '—',
+              id: bug?.bugId ?? '',
+            }),
+            confirmLabel: t('清理 worktree'),
             tone: 'danger',
           };
         }
         case 'deleteTrigger': {
           const trigger = snap?.triggers.find((t) => t.id === action.triggerId);
           return {
-            title: '删除这条触发规则？',
-            description: `将删除「${trigger?.label ?? trigger?.expr ?? '该规则'}」。已产生的运行记录与日志不会受影响。`,
-            confirmLabel: '删除规则',
+            title: t('删除这条触发规则？'),
+            description: t('将删除「{name}」。已产生的运行记录与日志不会受影响。', {
+              name: trigger ? describeTrigger(trigger, locale).title : '—',
+            }),
+            confirmLabel: t('删除规则'),
             tone: 'danger',
           };
         }
@@ -309,7 +334,7 @@ export function useAppController(api: BugDoctorApi, options: UseAppControllerOpt
           ok = true;
           if (success) toast.success(success);
         } catch (error) {
-          presentError(error, '操作没有完成');
+          presentError(error, t('操作没有完成'));
         }
       });
       return ok;
@@ -358,14 +383,16 @@ export function useAppController(api: BugDoctorApi, options: UseAppControllerOpt
             const result = await api.refreshPending(reqId);
             dispatch({ type: 'pending-status', reqId, status: 'done', error: null });
             if (force) {
-              toast.success('待处理池已刷新', {
-                description: `${result.pending.length} 个尚未开始修复的 bug · 同步于 ${formatSyncTime(result.syncedAt)}`,
+              toast.success(t('待处理池已刷新'), {
+                description: tp('{count} 个尚未开始修复的 bug · 同步于 {time}', result.pending.length, {
+                  time: formatSyncTime(result.syncedAt, locale),
+                }),
               });
             }
           } catch (error) {
             const message = messageOf(error);
             dispatch({ type: 'pending-status', reqId, status: 'error', error: message });
-            presentError(error, '刷新待修复池失败');
+            presentError(error, t('刷新待修复池失败'));
           } finally {
             pendingInflightRef.current.delete(reqId);
           }
@@ -386,11 +413,11 @@ export function useAppController(api: BugDoctorApi, options: UseAppControllerOpt
               dispatch({ type: 'set-group', group: 'fixing' });
               dispatch({ type: 'close-bug' });
             }
-            toast.success('已开始诊治这个 bug', {
-              description: '只修复这一个 bug，不启动整轮；进度会实时出现在「修复中」。',
+            toast.success(t('已开始诊治这个 bug'), {
+              description: t('只修复这一个 bug，不启动整轮；进度会实时出现在「修复中」。'),
             });
           } catch (error) {
-            presentError(error, '无法启动手动诊治');
+            presentError(error, t('无法启动手动诊治'));
           }
         });
         return ok;
@@ -402,12 +429,12 @@ export function useAppController(api: BugDoctorApi, options: UseAppControllerOpt
           try {
             const result = await api.accept(bugKey);
             ok = true;
-            toast.success('验收已提交：通过', {
+            toast.success(t('验收已提交：通过'), {
               description:
-                result.transition?.message ?? '已写回日志并流转飞书；请到 MR/PR 把该 bug 分支合入开发主分支。',
+                result.transition?.message ?? t('已写回日志并流转飞书；请到 MR/PR 把该 bug 分支合入开发主分支。'),
             });
           } catch (error) {
-            presentError(error, '提交验收失败');
+            presentError(error, t('提交验收失败'));
           }
         });
         return ok;
@@ -419,11 +446,11 @@ export function useAppController(api: BugDoctorApi, options: UseAppControllerOpt
           try {
             const result = await api.accept(bugKey);
             ok = true;
-            toast.success('已重试飞书流转', {
-              description: result.transition?.message ?? '本地日志与验收结果保持不变。',
+            toast.success(t('已重试飞书流转'), {
+              description: result.transition?.message ?? t('本地日志与验收结果保持不变。'),
             });
           } catch (error) {
-            presentError(error, '重试流转失败');
+            presentError(error, t('重试流转失败'));
           }
         });
         return ok;
@@ -438,11 +465,11 @@ export function useAppController(api: BugDoctorApi, options: UseAppControllerOpt
             if (bug.runKey) dispatch({ type: 'select-run', reqId: bug.requirementId, runKey: bug.runKey });
             dispatch({ type: 'set-group', group: 'fixing' });
             dispatch({ type: 'close-bug' });
-            toast.success('验收已提交：不通过', {
-              description: `返工 ×${bug.reworkCount}，已复用当前 worktree 启动返工。`,
+            toast.success(t('验收已提交：不通过'), {
+              description: t('返工 ×{count}，已复用当前 worktree 启动返工。', { count: bug.reworkCount }),
             });
           } catch (error) {
-            presentError(error, '提交验收失败');
+            presentError(error, t('提交验收失败'));
           }
         });
         return ok;
@@ -457,9 +484,11 @@ export function useAppController(api: BugDoctorApi, options: UseAppControllerOpt
             if (bug.runKey) dispatch({ type: 'select-run', reqId: bug.requirementId, runKey: bug.runKey });
             dispatch({ type: 'set-group', group: 'fixing' });
             dispatch({ type: 'close-bug' });
-            toast.success('已保存补充说明并重试', { description: '复用原 worktree 与分支，进入「修复中」。' });
+            toast.success(t('已保存补充说明并重试'), {
+              description: t('复用原 worktree 与分支，进入「修复中」。'),
+            });
           } catch (error) {
-            presentError(error, '保存补充说明失败');
+            presentError(error, t('保存补充说明失败'));
           }
         });
         return ok;
@@ -471,13 +500,13 @@ export function useAppController(api: BugDoctorApi, options: UseAppControllerOpt
           try {
             const bug = await api.setIgnore(bugKey, on);
             ok = true;
-            toast.success(on ? '已忽略该缺陷' : '已取消忽略', {
+            toast.success(on ? t('已忽略该缺陷') : t('已取消忽略'), {
               description: on
-                ? '夜间自动诊治会跳过它；飞书状态变化后会自动解除。'
-                : `已重新纳入诊治范围（${bugChip(bug).label}）。`,
+                ? t('夜间自动诊治会跳过它；飞书状态变化后会自动解除。')
+                : t('已重新纳入诊治范围（{status}）。', { status: bugChip(bug, locale).label }),
             });
           } catch (error) {
-            presentError(error, on ? '忽略失败' : '取消忽略失败');
+            presentError(error, on ? t('忽略失败') : t('取消忽略失败'));
           }
         });
         return ok;
@@ -489,11 +518,14 @@ export function useAppController(api: BugDoctorApi, options: UseAppControllerOpt
           try {
             const req = await api.updateRequirement(id, { developmentBranch: branch } satisfies UpdateRequirementInput);
             ok = true;
-            toast.success('开发主分支已更新', {
-              description: `#${req.workItemId} 之后的 worktree 与 MR/PR 都会指向 ${req.developmentBranch}。`,
+            toast.success(t('开发主分支已更新'), {
+              description: t('#{id} 之后的 worktree 与 MR/PR 都会指向 {branch}。', {
+                id: req.workItemId,
+                branch: req.developmentBranch,
+              }),
             });
           } catch (error) {
-            presentError(error, '开发主分支未保存');
+            presentError(error, t('开发主分支未保存'));
           }
         });
         return ok;
@@ -505,14 +537,16 @@ export function useAppController(api: BugDoctorApi, options: UseAppControllerOpt
           try {
             const trigger = await api.toggleTrigger(id, on);
             ok = true;
-            toast.success(on ? '触发规则已启用' : '触发规则已暂停', {
+            toast.success(on ? t('触发规则已启用') : t('触发规则已暂停'), {
               description:
                 on && trigger.nextFire
-                  ? `下次触发：${new Date(trigger.nextFire).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false })}`
-                  : '已暂停，不会再自动触发。',
+                  ? t('下次触发：{date}', {
+                      date: formatShortDate(trigger.nextFire, true, 'Asia/Shanghai', locale),
+                    })
+                  : t('已暂停，不会再自动触发。'),
             });
           } catch (error) {
-            presentError(error, '切换触发规则失败');
+            presentError(error, t('切换触发规则失败'));
           }
         });
         return ok;
@@ -525,7 +559,7 @@ export function useAppController(api: BugDoctorApi, options: UseAppControllerOpt
             await api.removeProject(id);
             navigate({ page: 'projects' });
           },
-          '项目已移出',
+          t('项目已移出'),
         ),
 
       removeRequirement: (id) =>
@@ -534,7 +568,7 @@ export function useAppController(api: BugDoctorApi, options: UseAppControllerOpt
           async () => {
             await api.removeRequirement(id);
           },
-          '需求已解绑，历史日志不受影响',
+          t('需求已解绑，历史日志不受影响'),
         ),
 
       deleteTrigger: (id) =>
@@ -543,7 +577,7 @@ export function useAppController(api: BugDoctorApi, options: UseAppControllerOpt
           async () => {
             await api.deleteTrigger(id);
           },
-          '触发规则已删除',
+          t('触发规则已删除'),
         ),
 
       importRequirement: async (projectId, raw) => {
@@ -552,11 +586,15 @@ export function useAppController(api: BugDoctorApi, options: UseAppControllerOpt
           try {
             req = await api.importRequirement(projectId, { url: raw, workItemId: raw });
             dispatch({ type: 'select-requirement', projectId, reqId: req.id });
-            toast.success('需求已关联', {
-              description: `#${req.workItemId} ${req.title} · 开发主分支 ${req.developmentBranch}`,
+            toast.success(t('需求已关联'), {
+              description: t('#{id} {title} · 开发主分支 {branch}', {
+                id: req.workItemId,
+                title: req.title,
+                branch: req.developmentBranch,
+              }),
             });
           } catch (error) {
-            presentError(error, '添加需求失败');
+            presentError(error, t('添加需求失败'));
           }
         });
         return req;
@@ -575,9 +613,11 @@ export function useAppController(api: BugDoctorApi, options: UseAppControllerOpt
                 if (!(error instanceof BugDoctorApiError) || error.code !== 'duplicate') throw error;
               }
             }
-            toast.success('已从飞书导入需求', { description: `新关联 ${count} 个需求，已有需求自动跳过。` });
+            toast.success(t('已从飞书导入需求'), {
+              description: tp('新关联 {count} 个需求，已有需求自动跳过。', count),
+            });
           } catch (error) {
-            presentError(error, '从飞书导入需求失败');
+            presentError(error, t('从飞书导入需求失败'));
           }
         });
         return count;
@@ -592,12 +632,12 @@ export function useAppController(api: BugDoctorApi, options: UseAppControllerOpt
             const project = await api.addProject(path, title);
             ok = true;
             dispatch({ type: 'close-dialog' });
-            toast.success('项目已关联', {
-              description: `${project.title} · ${project.platform === 'github' ? 'GitHub' : project.platform === 'yunxiao' ? '云效' : '仅本地提交'}`,
+            toast.success(t('项目已关联'), {
+              description: `${project.title} · ${platformShort(project.platform, locale)}`,
             });
             navigate({ page: 'project', projectId: project.id, tab: 'requirements' });
           } catch (error) {
-            presentError(error, '关联项目失败');
+            presentError(error, t('关联项目失败'));
           }
         });
         return ok;
@@ -609,9 +649,11 @@ export function useAppController(api: BugDoctorApi, options: UseAppControllerOpt
           try {
             await api.updateProjectConfig(projectId, { statusMapping: mapping });
             ok = true;
-            toast.success('状态名映射已保存', { description: '下一次验收流转会按新的目标状态名执行。' });
+            toast.success(t('状态名映射已保存'), {
+              description: t('下一次验收流转会按新的目标状态名执行。'),
+            });
           } catch (error) {
-            presentError(error, '状态名映射保存失败');
+            presentError(error, t('状态名映射保存失败'));
           }
         });
         return ok;
@@ -633,30 +675,32 @@ export function useAppController(api: BugDoctorApi, options: UseAppControllerOpt
               case 'removeProject':
                 await api.removeProject(action.projectId);
                 navigate({ page: 'projects' });
-                toast.success('项目已移出');
+                toast.success(t('项目已移出'));
                 break;
               case 'removeRequirement':
                 await api.removeRequirement(action.requirementId);
-                toast.success('需求已解绑', { description: '历史日志与已存在的分支保持不变。' });
+                toast.success(t('需求已解绑'), { description: t('历史日志与已存在的分支保持不变。') });
                 break;
               case 'abortFix':
                 await api.abortFix(action.bugKey);
-                toast.success('已终止本次诊治', { description: '该 bug 标为「中断」，可稍后重试。' });
+                toast.success(t('已终止本次诊治'), {
+                  description: t('该 bug 标为「中断」，可稍后重试。'),
+                });
                 break;
               case 'cleanupWorktree': {
                 const result = await api.cleanupWorktree(action.bugKey);
-                if (result.ok) toast.success('worktree 已清理', { description: result.message });
-                else toast.error('暂时不能清理 worktree', { description: result.message });
+                if (result.ok) toast.success(t('worktree 已清理'), { description: result.message });
+                else toast.error(t('暂时不能清理 worktree'), { description: result.message });
                 break;
               }
               case 'deleteTrigger':
                 await api.deleteTrigger(action.triggerId);
-                toast.success('触发规则已删除');
+                toast.success(t('触发规则已删除'));
                 break;
             }
             dispatch({ type: 'close-dialog' });
           } catch (error) {
-            presentError(error, '操作没有完成');
+            presentError(error, t('操作没有完成'));
           }
         });
       },
@@ -664,10 +708,12 @@ export function useAppController(api: BugDoctorApi, options: UseAppControllerOpt
       upsertTrigger: async (reqId, trigger) => {
         const saved = await api.upsertTrigger(reqId, trigger);
         dispatch({ type: 'close-dialog' });
-        toast.success(trigger.id ? '触发规则已更新' : '触发规则已添加', {
+        toast.success(trigger.id ? t('触发规则已更新') : t('触发规则已添加'), {
           description: saved.nextFire
-            ? `下次触发：${new Date(saved.nextFire).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false })}`
-            : '规则当前为暂停状态。',
+            ? t('下次触发：{date}', {
+                date: formatShortDate(saved.nextFire, true, 'Asia/Shanghai', locale),
+              })
+            : t('规则当前为暂停状态。'),
         });
         return saved;
       },
@@ -697,11 +743,11 @@ export function useAppController(api: BugDoctorApi, options: UseAppControllerOpt
           try {
             await api.saveCredential(kind, value, mode, filePath);
             ok = true;
-            toast.success('凭证已保存', {
-              description: '敏感值不会回显，也不会写进插件配置；请点「验证连接」确认可用。',
+            toast.success(t('凭证已保存'), {
+              description: t('敏感值不会回显，也不会写进插件配置；请点「验证连接」确认可用。'),
             });
           } catch (error) {
-            presentError(error, '凭证保存失败');
+            presentError(error, t('凭证保存失败'));
           }
         });
         return ok;
@@ -713,9 +759,9 @@ export function useAppController(api: BugDoctorApi, options: UseAppControllerOpt
           try {
             await api.clearCredential(kind);
             ok = true;
-            toast.success('凭证已清除');
+            toast.success(t('凭证已清除'));
           } catch (error) {
-            presentError(error, '清除凭证失败');
+            presentError(error, t('清除凭证失败'));
           }
         });
         return ok;
@@ -733,10 +779,10 @@ export function useAppController(api: BugDoctorApi, options: UseAppControllerOpt
             if (result.ok) toast.success(result.message);
             else toast.error(result.message);
             return result;
-          }).then((r) => r ?? { ok: false, message: '正在验证，请稍候…' });
+          }).then((r) => r ?? { ok: false, message: t('正在验证，请稍候…') });
         } catch (error) {
           const message = messageOf(error);
-          toast.error('验证没有完成', { description: message });
+          toast.error(t('验证没有完成'), { description: message });
           return { ok: false, message };
         }
       },
@@ -744,13 +790,13 @@ export function useAppController(api: BugDoctorApi, options: UseAppControllerOpt
       importFeishuGlobal: async () => {
         try {
           const result = await runBusy('verify:import-feishu-global', () => api.importFeishuTokenFromGlobal());
-          const resolved = result ?? { ok: false, message: '正在导入，请稍候…' };
+          const resolved = result ?? { ok: false, message: t('正在导入，请稍候…') };
           if (resolved.ok) toast.success(resolved.message);
           else toast.error(resolved.message);
           return resolved;
         } catch (error) {
           const message = messageOf(error);
-          toast.error('导入全局 Token 失败', { description: message });
+          toast.error(t('导入全局 Token 失败'), { description: message });
           return { ok: false, message };
         }
       },
@@ -762,7 +808,7 @@ export function useAppController(api: BugDoctorApi, options: UseAppControllerOpt
             await api.setSettings(patch);
             ok = true;
           } catch (error) {
-            presentError(error, '设置保存失败');
+            presentError(error, t('设置保存失败'));
           }
         });
         return ok;
@@ -772,13 +818,13 @@ export function useAppController(api: BugDoctorApi, options: UseAppControllerOpt
         try {
           await api.listRuns({ projectId: stateRef.current.snapshot?.projects[0]?.id });
         } catch (error) {
-          presentError(error, '读取运行历史失败');
+          presentError(error, t('读取运行历史失败'));
         }
       },
     };
 
     return controller;
-  }, [api, navigate, runBusy, syncHash]);
+  }, [api, navigate, runBusy, syncHash, locale, t, tp]);
 
   useEffect(() => {
     actionsRef.current = actions;

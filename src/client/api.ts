@@ -26,6 +26,7 @@ import {
   type UpdateRequirementInput,
   type VerifyResult,
 } from './types';
+import { createTranslator } from './i18n';
 
 const DEFAULT_BASE = '/api/feishu-bug-doctor';
 
@@ -38,6 +39,8 @@ interface RpcEnvelope {
 export interface HttpBugDoctorApiOptions {
   basePath?: string;
   fetchImpl?: typeof fetch;
+  /** DSH's bound translator; defaults to the bundle's Chinese source copy. */
+  translate?: (key: string, params?: Record<string, unknown>) => string;
 }
 
 function abortError(): Error {
@@ -90,6 +93,10 @@ function parseSseChunk(buffer: string, onData: (payload: string) => void): strin
 export function createHttpBugDoctorApi(options: HttpBugDoctorApiOptions = {}): BugDoctorApi {
   const base = (options.basePath ?? DEFAULT_BASE).replace(/\/$/, '');
   const fetchImpl = options.fetchImpl ?? ((...args: Parameters<typeof fetch>) => fetch(...args));
+  const zh = createTranslator('zh');
+  const translate =
+    options.translate ??
+    ((key: string, params?: Record<string, unknown>) => zh(key as Parameters<typeof zh>[0], params));
 
   async function call<T>(method: string, args: unknown[] = [], signal?: AbortSignal): Promise<T> {
     let response: Response;
@@ -115,13 +122,13 @@ export function createHttpBugDoctorApi(options: HttpBugDoctorApiOptions = {}): B
       const error = envelope?.error;
       throw new BugDoctorApiError(
         error?.code ?? `http_${response.status}`,
-        error?.message ?? `Host 返回 HTTP ${response.status}`,
+        error?.message ?? translate('Host 返回 HTTP {status}', { status: response.status }),
       );
     }
     if (!envelope || envelope.ok !== true) {
       throw new BugDoctorApiError(
         envelope?.error?.code ?? 'rpc_failed',
-        envelope?.error?.message ?? 'Host RPC 返回了无法识别的结果',
+        envelope?.error?.message ?? translate('Host RPC 返回了无法识别的结果'),
       );
     }
     return envelope.value as T;
@@ -195,7 +202,9 @@ export function createHttpBugDoctorApi(options: HttpBugDoctorApiOptions = {}): B
           if (!everReceived && attempt >= 4) {
             throw new BugDoctorApiError(
               'stream_unavailable',
-              `无法连接 Host 实时流：${error instanceof Error ? error.message : String(error)}`,
+              translate('无法连接 Host 实时流：{error}', {
+                error: error instanceof Error ? error.message : String(error),
+              }),
             );
           }
           await sleep(guestDelay(attempt), signal).catch(() => undefined);

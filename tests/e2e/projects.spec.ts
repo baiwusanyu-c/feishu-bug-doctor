@@ -10,7 +10,7 @@ test.describe('P1 · 项目列表', () => {
     await expect(page.getByTestId('project-card-data-panel-front')).toBeVisible();
     await expect(page.getByTestId('project-card-liquid-verre-rs')).toBeVisible();
     await expect(page.getByTestId('project-card-web-monitor')).toBeVisible();
-    await expect(page.getByText('4 个项目')).toBeVisible();
+    await expect(page.getByTestId('home-metrics')).toContainText('4 个项目');
     await expect(page.getByText('今晚 2 个自动诊治')).toBeVisible();
     await expect(page.getByText('4 个待验收')).toBeVisible();
     await expect(page.getByTestId('project-card-panda-claw-web')).toContainText('Trellis 0.6.17');

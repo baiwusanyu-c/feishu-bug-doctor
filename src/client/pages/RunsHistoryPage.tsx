@@ -8,6 +8,7 @@ import { PageHeader } from '../components/PageHeader';
 import { ProjectTabs } from '../components/ProjectTabs';
 import { PickOptionLabel } from '../components/PickOptionLabel';
 import { useApp } from '../state/AppContext';
+import { useI18n, type UiLocale } from '../i18n';
 import type { RunSummary, RunTrigger } from '../types';
 import { formatRunTrigger, formatShortDate, platformShort, projectRuns, runResult } from '../lib/format';
 
@@ -35,16 +36,22 @@ function runFiltersReducer(state: RunFilters, action: RunFilterAction): RunFilte
   }
 }
 
-function matchesRun(run: RunSummary, requirementTitle: string, requirementWorkItemId: string, query: string): boolean {
+function matchesRun(
+  run: RunSummary,
+  requirementTitle: string,
+  requirementWorkItemId: string,
+  query: string,
+  locale: UiLocale,
+): boolean {
   const needle = query.trim().toLowerCase();
   if (!needle) return true;
   const haystack = [
     run.requirementTitle ?? requirementTitle,
     requirementWorkItemId,
     run.runKey,
-    formatShortDate(run.startedAt, true),
-    formatRunTrigger(run.trigger),
-    runResult(run).label,
+    formatShortDate(run.startedAt, true, undefined, locale),
+    formatRunTrigger(run.trigger, locale),
+    runResult(run, locale).label,
   ]
     .join(' ')
     .toLowerCase();
@@ -53,6 +60,7 @@ function matchesRun(run: RunSummary, requirementTitle: string, requirementWorkIt
 
 export function RunsHistoryPage({ projectId }: { projectId: string }) {
   const { state, actions } = useApp();
+  const { t, locale } = useI18n();
   const snapshot = state.snapshot;
   const [filters, dispatch] = useReducer(runFiltersReducer, { trigger: 'all', reqId: 'all', query: '' });
   const allRuns = snapshot ? projectRuns(snapshot, projectId) : [];
@@ -75,6 +83,7 @@ export function RunsHistoryPage({ projectId }: { projectId: string }) {
       run.requirementTitle ?? '',
       req?.workItemId ?? run.requirementId.replace('req-', ''),
       filters.query,
+      locale,
     );
   });
   const gateErrors = filtered.filter((run) => run.gateError);
@@ -84,22 +93,22 @@ export function RunsHistoryPage({ projectId }: { projectId: string }) {
     <>
       <PageHeader
         context={project.title}
-        title="运行历史"
+        title={t('运行历史')}
         meta={
           <>
             <span className="path">{project.path}</span>
             <span className="dotsep" />
             {project.trellisOk ? (
               <Chip tone="green" dot>
-                Trellis {project.trellisVersion ?? '已集成'}
+                Trellis {project.trellisVersion ?? t('已集成')}
               </Chip>
             ) : (
               <Chip tone="red" dot>
-                Trellis 未初始化
+                {t('Trellis 未初始化')}
               </Chip>
             )}
-            <Chip tone="neutral">{platformShort(project.platform)}</Chip>
-            <Chip tone="neutral">默认分支 {project.defaultBranch}</Chip>
+            <Chip tone="neutral">{platformShort(project.platform, locale)}</Chip>
+            <Chip tone="neutral">{t('默认分支 {branch}', { branch: project.defaultBranch })}</Chip>
           </>
         }
       />
@@ -112,13 +121,13 @@ export function RunsHistoryPage({ projectId }: { projectId: string }) {
           data-testid="trigger-filter"
         >
           <GlassSelect
-            label="按触发方式筛选运行历史"
+            label={t('按触发方式筛选运行历史')}
             value={filters.trigger}
             options={[
-              { value: 'all', label: PickOptionLabel('触发', '全部') },
-              { value: 'auto', label: PickOptionLabel('触发', '自动') },
-              { value: 'manual', label: PickOptionLabel('触发', '手动') },
-              { value: 'rework', label: PickOptionLabel('触发', '返工') },
+              { value: 'all', label: PickOptionLabel(t('触发'), t('全部')) },
+              { value: 'auto', label: PickOptionLabel(t('触发'), t('自动')) },
+              { value: 'manual', label: PickOptionLabel(t('触发'), t('手动')) },
+              { value: 'rework', label: PickOptionLabel(t('触发'), t('返工')) },
             ]}
             onValueChange={(value) => {
               if (value) dispatch({ type: 'trigger', value: value as RunFilters['trigger'] });
@@ -131,20 +140,20 @@ export function RunsHistoryPage({ projectId }: { projectId: string }) {
           data-testid="requirement-filter"
         >
           <GlassSelect
-            label="按需求筛选运行历史"
+            label={t('按需求筛选运行历史')}
             value={filters.reqId}
             options={[
-              { value: 'all', label: PickOptionLabel('需求', '全部') },
+              { value: 'all', label: PickOptionLabel(t('需求'), t('全部')) },
               ...requirements.map((req) => ({
                 value: req.id,
-                label: PickOptionLabel('需求', `#${req.workItemId} · ${req.title}`),
+                label: PickOptionLabel(t('需求'), `#${req.workItemId} · ${req.title}`),
               })),
               ...allRuns
                 .filter((run) => !requirements.some((req) => req.id === run.requirementId))
                 .filter((run, index, list) => list.findIndex((r) => r.requirementId === run.requirementId) === index)
                 .map((run) => ({
                   value: run.requirementId,
-                  label: PickOptionLabel('需求', run.requirementTitle ?? run.requirementId),
+                  label: PickOptionLabel(t('需求'), run.requirementTitle ?? run.requirementId),
                 })),
             ]}
             onValueChange={(value) => {
@@ -156,8 +165,8 @@ export function RunsHistoryPage({ projectId }: { projectId: string }) {
         <div className="fbd-search fbd-search-wide">
           <AppInput
             size="sm"
-            aria-label="搜索需求或日期"
-            placeholder="搜索需求或日期"
+            aria-label={t('搜索需求或日期')}
+            placeholder={t('搜索需求或日期')}
             start={<Search size={14} aria-hidden />}
             clearable={false}
             value={filters.query}
@@ -170,49 +179,51 @@ export function RunsHistoryPage({ projectId }: { projectId: string }) {
       {allRuns.length === 0 ? (
         <EmptyState
           icon={<Clock size={19} aria-hidden />}
-          title="还没有运行历史"
-          description="配一条触发规则后，夜间自动诊治每次都会在这里留下一条记录；也可以在待修复池里对单个 bug 点「立即诊治」，手动轮次同样会记录在这里。"
+          title={t('还没有运行历史')}
+          description={t(
+            '配一条触发规则后，夜间自动诊治每次都会在这里留下一条记录；也可以在待修复池里对单个 bug 点「立即诊治」，手动轮次同样会记录在这里。',
+          )}
           action={
             <button
               type="button"
               className="link fbd-plain-btn"
               onClick={() => actions.openProjectTab(project.id, 'requirements')}
             >
-              去配置调度 →
+              {t('去配置调度 →')}
             </button>
           }
         />
       ) : (
         <>
-          <section className="card runs-card fbd-runs-card" aria-label="运行历史列表">
+          <section className="card runs-card fbd-runs-card" aria-label={t('运行历史列表')}>
             <table className="runs-table fbd-runs-table">
               <thead>
                 <tr>
-                  <th scope="col">时间</th>
-                  <th scope="col">触发</th>
-                  <th scope="col">需求</th>
-                  <th scope="col">修复</th>
-                  <th scope="col">无法修复</th>
-                  <th scope="col">跳过</th>
-                  <th scope="col">结果</th>
+                  <th scope="col">{t('时间')}</th>
+                  <th scope="col">{t('触发')}</th>
+                  <th scope="col">{t('需求')}</th>
+                  <th scope="col">{t('修复')}</th>
+                  <th scope="col">{t('无法修复')}</th>
+                  <th scope="col">{t('跳过')}</th>
+                  <th scope="col">{t('结果')}</th>
                   <th scope="col">
-                    <span className="sr-only">操作</span>
+                    <span className="sr-only">{t('操作')}</span>
                   </th>
                 </tr>
               </thead>
               <tbody>
                 {filtered.map((run) => {
-                  const result = runResult(run);
+                  const result = runResult(run, locale);
                   const req = reqById.get(run.requirementId);
                   const workItemId = req?.workItemId ?? run.requirementId.replace('req-', '');
                   const requirementTitle = req?.title ?? run.requirementTitle ?? '';
                   const isLatest = run.runKey === latestRunKey;
                   return (
                     <tr key={run.runKey} data-testid={`run-row-${run.runKey}`} data-run-key={run.runKey}>
-                      <td className="t-time">{formatShortDate(run.startedAt, true)}</td>
+                      <td className="t-time">{formatShortDate(run.startedAt, true, undefined, locale)}</td>
                       <td>
                         <Chip tone={run.trigger === 'auto' ? 'neutral' : run.trigger === 'manual' ? 'brand' : 'blue'}>
-                          {formatRunTrigger(run.trigger)}
+                          {formatRunTrigger(run.trigger, locale)}
                         </Chip>
                       </td>
                       <td className="t-req">
@@ -233,7 +244,7 @@ export function RunsHistoryPage({ projectId }: { projectId: string }) {
                           onClick={() => actions.openRun(run)}
                           data-testid={`open-run-${run.runKey}`}
                         >
-                          {isLatest ? '进入工作台 →' : '查看 →'}
+                          {isLatest ? t('进入工作台 →') : t('查看 →')}
                         </button>
                       </td>
                     </tr>
@@ -245,8 +256,8 @@ export function RunsHistoryPage({ projectId }: { projectId: string }) {
               <EmptyState
                 className="fbd-runs-empty"
                 icon={<Search size={18} aria-hidden />}
-                title="没有符合筛选条件的记录"
-                description="换一个触发方式、需求或搜索词试试。"
+                title={t('没有符合筛选条件的记录')}
+                description={t('换一个触发方式、需求或搜索词试试。')}
                 action={
                   hasFilters ? (
                     <button
@@ -258,7 +269,7 @@ export function RunsHistoryPage({ projectId }: { projectId: string }) {
                         dispatch({ type: 'query', value: '' });
                       }}
                     >
-                      清空筛选
+                      {t('清空筛选')}
                     </button>
                   ) : null
                 }
@@ -276,7 +287,8 @@ export function RunsHistoryPage({ projectId }: { projectId: string }) {
               <TriangleAlert size={16} aria-hidden />
               <div>
                 <div className="he-title">
-                  {formatShortDate(run.startedAt, true)} 门禁未通过 · {run.gateError?.title}
+                  {formatShortDate(run.startedAt, true, undefined, locale)} ·{' '}
+                  {t('门禁未通过 · {title}', { title: run.gateError?.title ?? '' })}
                 </div>
                 <div className="he-text">
                   {run.gateError?.message}
@@ -285,10 +297,14 @@ export function RunsHistoryPage({ projectId }: { projectId: string }) {
                     type="button"
                     className="link fbd-plain-btn"
                     onClick={() =>
-                      actions.openLog(project.id, run.gateError?.logPath ?? run.logDir, `本轮日志 · ${run.runKey}`)
+                      actions.openLog(
+                        project.id,
+                        run.gateError?.logPath ?? run.logDir,
+                        t('本轮日志 · {runKey}', { runKey: run.runKey }),
+                      )
                     }
                   >
-                    查看本轮日志 →
+                    {t('查看本轮日志 →')}
                   </button>
                 </div>
               </div>
@@ -297,7 +313,7 @@ export function RunsHistoryPage({ projectId }: { projectId: string }) {
 
           <div className="note-line">
             <Clock size={14} aria-hidden />
-            <span>每轮一条记录；调度为插件内置（非模型回合）。错过触发时间只补最近一次，不会重复补跑历史。</span>
+            <span>{t('每轮一条记录；调度为插件内置（非模型回合）。错过触发时间只补最近一次，不会重复补跑历史。')}</span>
           </div>
         </>
       )}

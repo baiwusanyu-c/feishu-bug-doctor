@@ -2,8 +2,8 @@
  * Client-visible data contract for feishu-bug-doctor.
  *
  * The shape mirrors the Host snapshot (`watchSnapshot`) and the 35 RPC methods in
- * docs/02-技术设计文档.md §6. Domain labels stay in Chinese because the product UI is Chinese;
- * enum values remain stable ASCII identifiers shared with `.doctor-log` files.
+ * docs/02-技术设计文档.md §6. UI labels live under `src/client/i18n`; enum values remain
+ * stable ASCII identifiers shared with `.doctor-log` files.
  */
 
 export type Platform = 'yunxiao' | 'github' | 'unsupported';

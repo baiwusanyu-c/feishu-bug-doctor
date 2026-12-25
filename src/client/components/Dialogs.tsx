@@ -12,6 +12,8 @@ import {
 } from './liquid-glass/glass-dialog';
 import { toast } from '../toast';
 import { useApp } from '../state/AppContext';
+import { useI18n } from '../i18n';
+import type { MessageKey } from '../i18n/messages';
 import type { PickDirectory } from '../directory-picker';
 import type { DoctorLogResult, RemoteRequirement, Trigger, TriggerInput, TriggerMode, TriggerPreset } from '../types';
 import { describeTrigger } from '../lib/format';
@@ -21,7 +23,7 @@ import { describeTrigger } from '../lib/format';
  * GlassDialogClose was 48px (h-12) while the other side was 40px, so the cancel looked taller.
  */
 function DialogCancelButton({
-  children = '取消',
+  children,
   disabled = false,
   testId,
 }: {
@@ -30,6 +32,7 @@ function DialogCancelButton({
   testId: string;
 }) {
   const { actions } = useApp();
+  const { t } = useI18n();
   return (
     <ActionButton
       tone="clear"
@@ -39,7 +42,7 @@ function DialogCancelButton({
       className="fbd-dialog-action"
       data-testid={testId}
     >
-      {children}
+      {children ?? t('取消')}
     </ActionButton>
   );
 }
@@ -87,6 +90,7 @@ function addProjectReducer(state: AddProjectState, action: AddProjectAction): Ad
 
 function AddProjectDialog({ prefill, pickDirectory }: { prefill?: string; pickDirectory?: PickDirectory }) {
   const { actions } = useApp();
+  const { t } = useI18n();
   const [state, dispatch] = useReducer(addProjectReducer, {
     path: prefill ?? '',
     picking: false,
@@ -107,19 +111,29 @@ function AddProjectDialog({ prefill, pickDirectory }: { prefill?: string; pickDi
   const submit = async (): Promise<void> => {
     if (busy) return;
     if (!state.path.trim()) {
-      dispatch({ type: 'submit-failed', message: '请输入项目文件夹的绝对路径，或点击「选择文件夹…」。' });
+      dispatch({
+        type: 'submit-failed',
+        message: t('请输入项目文件夹的绝对路径，或点击「选择文件夹…」。'),
+      });
       return;
     }
     dispatch({ type: 'submit-start' });
     try {
       const probe = await actions.probeProject(state.path.trim());
       if (probe.existingProjectId) {
-        dispatch({ type: 'submit-failed', message: `项目「${probe.title}」已关联。` });
+        dispatch({
+          type: 'submit-failed',
+          message: t('项目「{title}」已关联。', { title: probe.title }),
+        });
         return;
       }
       const ok = await actions.addProject(probe.toplevel || state.path.trim());
-      if (!ok) dispatch({ type: 'submit-failed', message: '关联失败，请查看页面提示后重试。' });
-      else dispatch({ type: 'submit-done' });
+      if (!ok) {
+        dispatch({
+          type: 'submit-failed',
+          message: t('关联失败，请查看页面提示后重试。'),
+        });
+      } else dispatch({ type: 'submit-done' });
     } catch (error) {
       dispatch({ type: 'submit-failed', message: error instanceof Error ? error.message : String(error) });
     }
@@ -132,19 +146,20 @@ function AddProjectDialog({ prefill, pickDirectory }: { prefill?: string; pickDi
       }}
     >
       <GlassDialogContent className="fbd-scope fbd-dialog" data-testid="add-project-dialog">
-        <GlassDialogTitle>关联本地项目</GlassDialogTitle>
+        <GlassDialogTitle>{t('关联本地项目')}</GlassDialogTitle>
         <GlassDialogDescription>
-          选择本地项目文件夹后点「确定」，也可以直接粘贴绝对路径。会先只读体检 Git、Trellis
-          与代码平台，通过后直接关联，不会改动项目文件。
+          {t(
+            '选择本地项目文件夹后点「确定」，也可以直接粘贴绝对路径。会先只读体检 Git、Trellis 与代码平台，通过后直接关联，不会改动项目文件。',
+          )}
         </GlassDialogDescription>
         <div className="fbd-dialog-form">
           <div className="fbd-dialog-field">
-            <label htmlFor="fbd-project-path">项目文件夹</label>
+            <label htmlFor="fbd-project-path">{t('项目文件夹')}</label>
             <div className="fbd-path-row">
               <div className="fbd-path-input">
                 <AppInput
                   id="fbd-project-path"
-                  aria-label="项目文件夹绝对路径"
+                  aria-label={t('项目文件夹绝对路径')}
                   placeholder="D:\chapanda-project\panda-claw-web"
                   size="md"
                   start={<FolderPlus size={15} aria-hidden />}
@@ -172,7 +187,7 @@ function AddProjectDialog({ prefill, pickDirectory }: { prefill?: string; pickDi
                   onClick={() => void chooseFolder()}
                   data-testid="choose-project-folder"
                 >
-                  选择文件夹…
+                  {t('选择文件夹…')}
                 </ActionButton>
               )}
             </div>
@@ -185,7 +200,7 @@ function AddProjectDialog({ prefill, pickDirectory }: { prefill?: string; pickDi
           {busy && (
             <div className="fbd-inline-note">
               <LoaderCircle size={14} className="animate-spin" aria-hidden />{' '}
-              {state.picking ? '正在打开系统文件夹选择器…' : '正在体检并关联项目…'}
+              {state.picking ? t('正在打开系统文件夹选择器…') : t('正在体检并关联项目…')}
             </div>
           )}
         </div>
@@ -198,7 +213,7 @@ function AddProjectDialog({ prefill, pickDirectory }: { prefill?: string; pickDi
             className="fbd-dialog-action"
             data-testid="cancel-add-project"
           >
-            取消
+            {t('取消')}
           </ActionButton>
           <ActionButton
             tone="primary"
@@ -209,7 +224,7 @@ function AddProjectDialog({ prefill, pickDirectory }: { prefill?: string; pickDi
             className="fbd-dialog-action"
             data-testid="confirm-add-project"
           >
-            确定
+            {t('确定')}
           </ActionButton>
         </GlassDialogFooter>
       </GlassDialogContent>
@@ -221,6 +236,7 @@ function AddProjectDialog({ prefill, pickDirectory }: { prefill?: string; pickDi
 
 function AddRequirementDialog({ projectId }: { projectId: string }) {
   const { actions } = useApp();
+  const { t } = useI18n();
   const [value, setValue] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -231,7 +247,7 @@ function AddRequirementDialog({ projectId }: { projectId: string }) {
     const req = await actions.importRequirement(projectId, value.trim());
     setSubmitting(false);
     if (req) actions.closeDialog();
-    else setError('没有识别到需求 ID，或该需求已经关联。');
+    else setError(t('没有识别到需求 ID，或该需求已经关联。'));
   };
   return (
     <GlassDialog
@@ -241,19 +257,21 @@ function AddRequirementDialog({ projectId }: { projectId: string }) {
       }}
     >
       <GlassDialogContent className="fbd-scope fbd-dialog" data-testid="add-requirement-dialog">
-        <GlassDialogTitle>添加关联需求</GlassDialogTitle>
+        <GlassDialogTitle>{t('添加关联需求')}</GlassDialogTitle>
         <GlassDialogDescription>
-          粘贴飞书项目需求链接，或直接输入需求 ID。提交标题的 [需求id]、MR/PR 目标分支（开发主分支）都会取自这里。
+          {t(
+            '粘贴飞书项目需求链接，或直接输入需求 ID。提交标题的 [需求id]、MR/PR 目标分支（开发主分支）都会取自这里。',
+          )}
         </GlassDialogDescription>
         <div className="fbd-dialog-form">
           <div className="fbd-dialog-field">
-            <label htmlFor="fbd-requirement-raw">飞书需求链接或需求 ID</label>
+            <label htmlFor="fbd-requirement-raw">{t('飞书需求链接或需求 ID')}</label>
             <AppInput
               id="fbd-requirement-raw"
-              aria-label="飞书需求链接或需求 ID"
+              aria-label={t('飞书需求链接或需求 ID')}
               size="md"
               start={<Link2 size={15} aria-hidden />}
-              placeholder="https://project.feishu.cn/... 或 712374966"
+              placeholder={t('https://project.feishu.cn/... 或 712374966')}
               value={value}
               onValueChange={(next) => {
                 setValue(next);
@@ -287,7 +305,7 @@ function AddRequirementDialog({ projectId }: { projectId: string }) {
             className="fbd-dialog-action"
             data-testid="confirm-add-requirement"
           >
-            添加需求
+            {t('添加需求')}
           </ActionButton>
         </GlassDialogFooter>
       </GlassDialogContent>
@@ -299,6 +317,7 @@ function AddRequirementDialog({ projectId }: { projectId: string }) {
 
 function LoadRequirementsDialog({ projectId }: { projectId: string }) {
   const { state, actions, api } = useApp();
+  const { t, tp } = useI18n();
   const [items, setItems] = useState<RemoteRequirement[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<Record<string, boolean>>({});
@@ -332,28 +351,29 @@ function LoadRequirementsDialog({ projectId }: { projectId: string }) {
       }}
     >
       <GlassDialogContent className="fbd-scope fbd-dialog fbd-dialog-wide" data-testid="load-requirements-dialog">
-        <GlassDialogTitle>从飞书加载我的需求</GlassDialogTitle>
+        <GlassDialogTitle>{t('从飞书加载我的需求')}</GlassDialogTitle>
         <GlassDialogDescription>
-          来自「我参与的需求 / 待办」；已关联的需求会自动禁用。导入后仍然可以在需求卡片上改开发主分支。
+          {t('来自「我参与的需求 / 待办」；已关联的需求会自动禁用。导入后仍然可以在需求卡片上改开发主分支。')}
         </GlassDialogDescription>
         <div className="fbd-dialog-form">
           {items === null && !error && (
             <div className="fbd-inline-note">
-              <LoaderCircle size={14} className="animate-spin" aria-hidden /> 正在从飞书加载我参与的需求…
+              <LoaderCircle size={14} className="animate-spin" aria-hidden /> {t('正在从飞书加载我参与的需求…')}
             </div>
           )}
           {error && (
             <div className="fbd-dialog-error" role="alert">
-              加载失败：{error}
+              {t('加载失败：{error}', { error })}
             </div>
           )}
           {items !== null && items.length === 0 && (
             <div className="fbd-inline-note">
-              <CircleAlert size={14} aria-hidden /> 没有找到我参与的需求；请确认飞书项目凭证有效、且当前账号有需求权限。
+              <CircleAlert size={14} aria-hidden />{' '}
+              {t('没有找到我参与的需求；请确认飞书项目凭证有效、且当前账号有需求权限。')}
             </div>
           )}
           {items !== null && items.length > 0 && (
-            <div className="fbd-import-list" role="group" aria-label="可导入的飞书需求">
+            <div className="fbd-import-list" role="group" aria-label={t('可导入的飞书需求')}>
               {items.map((item) => {
                 const disabled = Boolean(item.alreadyImported);
                 const checked = disabled || Boolean(selected[item.workItemId]);
@@ -373,7 +393,7 @@ function LoadRequirementsDialog({ projectId }: { projectId: string }) {
                         #{item.workItemId} · {item.title}
                       </span>
                       <span className="fbd-import-sub">
-                        {item.status} · {item.alreadyImported ? '已关联，无需重复导入' : '点击勾选导入'}
+                        {item.status} · {item.alreadyImported ? t('已关联，无需重复导入') : t('点击勾选导入')}
                       </span>
                     </span>
                   </label>
@@ -393,7 +413,7 @@ function LoadRequirementsDialog({ projectId }: { projectId: string }) {
             className="fbd-dialog-action"
             data-testid="confirm-import-requirements"
           >
-            导入 {selectedIds.length > 0 ? `${selectedIds.length} 个需求` : '需求'}
+            {selectedIds.length > 0 ? tp('导入 {count} 个需求', selectedIds.length) : t('导入 需求')}
           </ActionButton>
         </GlassDialogFooter>
       </GlassDialogContent>
@@ -407,12 +427,10 @@ type TriggerKind = 'daily' | 'weekly' | 'monday' | 'custom-cron' | 'custom-rrule
 
 const TRIGGER_KINDS: Array<{
   value: TriggerKind;
-  label: string;
+  label: MessageKey;
   mode: TriggerMode;
   preset: TriggerPreset | null;
   expr: string;
-  labelText: string | null;
-  description?: string;
 }> = [
   {
     value: 'daily',
@@ -420,8 +438,6 @@ const TRIGGER_KINDS: Array<{
     mode: 'cron',
     preset: 'daily',
     expr: '0 1 * * *',
-    labelText: '每天 01:00',
-    description: 'Asia/Shanghai · 自定义 cron',
   },
   {
     value: 'weekly',
@@ -429,8 +445,6 @@ const TRIGGER_KINDS: Array<{
     mode: 'rrule',
     preset: 'weekly',
     expr: 'FREQ=WEEKLY;BYDAY=TU,TH;BYHOUR=1;BYMINUTE=0',
-    labelText: '每周二、四 01:00',
-    description: 'RRULE · 每周 2 次',
   },
   {
     value: 'monday',
@@ -438,10 +452,9 @@ const TRIGGER_KINDS: Array<{
     mode: 'cron',
     preset: null,
     expr: '0 9 * * 1',
-    labelText: '每周一 09:00',
   },
-  { value: 'custom-cron', label: '自定义 cron', mode: 'cron', preset: null, expr: '', labelText: null },
-  { value: 'custom-rrule', label: '自定义 RRULE', mode: 'rrule', preset: null, expr: '', labelText: null },
+  { value: 'custom-cron', label: '自定义 cron', mode: 'cron', preset: null, expr: '' },
+  { value: 'custom-rrule', label: '自定义 RRULE', mode: 'rrule', preset: null, expr: '' },
 ];
 
 function triggerKindOf(trigger?: Trigger): TriggerKind {
@@ -485,6 +498,7 @@ function triggerFormReducer(state: TriggerFormState, action: TriggerFormAction):
 
 function TriggerDialog({ reqId, trigger }: { reqId: string; trigger?: Trigger }) {
   const { actions } = useApp();
+  const { t, locale } = useI18n();
   const kind = triggerKindOf(trigger);
   const initialExpr = trigger?.expr ?? TRIGGER_KINDS.find((item) => item.value === kind)?.expr ?? '';
   const [state, dispatch] = useReducer(triggerFormReducer, { kind, expr: initialExpr, error: null, submitting: false });
@@ -493,7 +507,7 @@ function TriggerDialog({ reqId, trigger }: { reqId: string; trigger?: Trigger })
   const expr = isCustom ? state.expr.trim() : kindMeta.expr;
   const submit = async (): Promise<void> => {
     if (!expr) {
-      dispatch({ type: 'failed', message: '请填写表达式。' });
+      dispatch({ type: 'failed', message: t('请填写表达式。') });
       return;
     }
     dispatch({ type: 'submit' });
@@ -505,7 +519,6 @@ function TriggerDialog({ reqId, trigger }: { reqId: string; trigger?: Trigger })
         expr,
         timezone: 'Asia/Shanghai',
         enabled: trigger?.enabled ?? true,
-        ...(kindMeta.labelText && !isCustom ? { label: kindMeta.labelText, description: kindMeta.description } : {}),
       };
       await actions.upsertTrigger(reqId, input);
       dispatch({ type: 'done' });
@@ -513,16 +526,18 @@ function TriggerDialog({ reqId, trigger }: { reqId: string; trigger?: Trigger })
       dispatch({ type: 'failed', message: error instanceof Error ? error.message : String(error) });
     }
   };
-  const preview = describeTrigger({
-    id: '',
-    reqId,
-    mode: kindMeta.mode,
-    preset: kindMeta.preset,
-    expr,
-    timezone: 'Asia/Shanghai',
-    enabled: true,
-    ...(kindMeta.labelText && !isCustom ? { label: kindMeta.labelText, description: kindMeta.description } : {}),
-  });
+  const preview = describeTrigger(
+    {
+      id: '',
+      reqId,
+      mode: kindMeta.mode,
+      preset: kindMeta.preset,
+      expr,
+      timezone: 'Asia/Shanghai',
+      enabled: true,
+    },
+    locale,
+  );
   return (
     <GlassDialog
       open
@@ -531,13 +546,13 @@ function TriggerDialog({ reqId, trigger }: { reqId: string; trigger?: Trigger })
       }}
     >
       <GlassDialogContent className="fbd-scope fbd-dialog" data-testid="trigger-dialog">
-        <GlassDialogTitle>{trigger ? '编辑触发规则' : '添加触发规则'}</GlassDialogTitle>
+        <GlassDialogTitle>{trigger ? t('编辑触发规则') : t('添加触发规则')}</GlassDialogTitle>
         <GlassDialogDescription>
-          错过的触发只补最近一次；按需补跑，不重复补历史。时区固定为 Asia/Shanghai。
+          {t('错过的触发只补最近一次；按需补跑，不重复补历史。时区固定为 Asia/Shanghai。')}
         </GlassDialogDescription>
         <div className="fbd-dialog-form">
           <div className="fbd-dialog-field">
-            <label htmlFor="fbd-trigger-kind">规则类型</label>
+            <label htmlFor="fbd-trigger-kind">{t('规则类型')}</label>
             <select
               id="fbd-trigger-kind"
               value={state.kind}
@@ -550,7 +565,7 @@ function TriggerDialog({ reqId, trigger }: { reqId: string; trigger?: Trigger })
             >
               {TRIGGER_KINDS.map((item) => (
                 <option key={item.value} value={item.value}>
-                  {item.label}
+                  {t(item.label)}
                 </option>
               ))}
             </select>
@@ -558,11 +573,11 @@ function TriggerDialog({ reqId, trigger }: { reqId: string; trigger?: Trigger })
           {isCustom ? (
             <div className="fbd-dialog-field">
               <label htmlFor="fbd-trigger-expr">
-                {state.kind === 'custom-cron' ? 'cron 表达式（5 段）' : 'RRULE 表达式'}
+                {state.kind === 'custom-cron' ? t('cron 表达式（5 段）') : t('RRULE 表达式')}
               </label>
               <AppInput
                 id="fbd-trigger-expr"
-                aria-label="触发表达式"
+                aria-label={t('触发表达式')}
                 size="md"
                 value={state.expr}
                 onValueChange={(next) => dispatch({ type: 'expr', expr: next })}
@@ -575,12 +590,12 @@ function TriggerDialog({ reqId, trigger }: { reqId: string; trigger?: Trigger })
           ) : (
             <div className="fbd-inline-note">
               <span className="mono">{kindMeta.expr}</span> · {kindMeta.mode === 'rrule' ? 'RRULE' : 'cron'}{' '}
-              表达式由预设生成
+              {t('表达式由预设生成')}
             </div>
           )}
           {expr && (
             <div className="fbd-preview-line">
-              预览：<b>{preview.title}</b> <span className="caption">· {preview.subtitle}</span>
+              {t('预览：')} <b>{preview.title}</b> <span className="caption">· {preview.subtitle}</span>
             </div>
           )}
           <div className="fbd-dialog-error" role="alert" aria-live="polite">
@@ -598,7 +613,7 @@ function TriggerDialog({ reqId, trigger }: { reqId: string; trigger?: Trigger })
             className="fbd-dialog-action"
             data-testid="save-trigger"
           >
-            {trigger ? '保存规则' : '添加规则'}
+            {trigger ? t('保存规则') : t('添加规则')}
           </ActionButton>
         </GlassDialogFooter>
       </GlassDialogContent>
@@ -652,6 +667,7 @@ function ConfirmDialog() {
 
 function LogDialog({ projectId, relPath, title }: { projectId: string; relPath: string; title: string }) {
   const { api, actions } = useApp();
+  const { t, tp } = useI18n();
   const [result, setResult] = useState<DoctorLogResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
@@ -678,25 +694,25 @@ function LogDialog({ projectId, relPath, title }: { projectId: string; relPath: 
       <GlassDialogContent className="fbd-scope fbd-dialog fbd-dialog-wide" data-testid="log-dialog">
         <GlassDialogTitle>{title}</GlassDialogTitle>
         <GlassDialogDescription>
-          <span className="mono">{relPath}</span> · 只读原文。验收结果以 .doctor-log 为唯一事实源。
+          <span className="mono">{relPath}</span> · {t('只读原文。验收结果以 .doctor-log 为唯一事实源。')}
         </GlassDialogDescription>
         <div className="fbd-dialog-form">
           {!result && !error && (
             <div className="fbd-inline-note">
-              <LoaderCircle size={14} className="animate-spin" aria-hidden /> 正在读取日志…
+              <LoaderCircle size={14} className="animate-spin" aria-hidden /> {t('正在读取日志…')}
             </div>
           )}
           {error && (
             <div className="fbd-dialog-error" role="alert">
-              读取失败：{error}。如果日志目录还没生成，可以先完成一次诊治，或到 git/MR 中重建视图。
+              {t('读取失败：{error}。如果日志目录还没生成，可以先完成一次诊治，或到 git/MR 中重建视图。', { error })}
             </div>
           )}
           {result && (
             <>
               {result.entries && result.entries.length > 0 && (
                 <div className="fbd-inline-note">
-                  <Search size={13} aria-hidden /> 目录下共有 {result.entries.length}{' '}
-                  个文件；点击下方按钮可查看第一份记录。
+                  <Search size={13} aria-hidden />{' '}
+                  {tp('目录下共有 {count} 个文件；点击下方按钮可查看第一份记录。', result.entries.length)}
                 </div>
               )}
               <pre className="fbd-json-viewer" data-testid="doctor-log-json">
@@ -711,15 +727,15 @@ function LogDialog({ projectId, relPath, title }: { projectId: string; relPath: 
               tone="muted"
               onClick={() => {
                 void navigator.clipboard?.writeText(result.content).then(
-                  () => toast.success('日志原文已复制'),
-                  () => toast.error('复制失败，请手动选择文本'),
+                  () => toast.success(t('日志原文已复制')),
+                  () => toast.error(t('复制失败，请手动选择文本')),
                 );
               }}
             >
-              <Copy size={13} aria-hidden /> 复制原文
+              <Copy size={13} aria-hidden /> {t('复制原文')}
             </TextButton>
           )}
-          <DialogCancelButton testId="close-log-dialog">关闭</DialogCancelButton>
+          <DialogCancelButton testId="close-log-dialog">{t('关闭')}</DialogCancelButton>
         </GlassDialogFooter>
       </GlassDialogContent>
     </GlassDialog>
@@ -730,6 +746,7 @@ function LogDialog({ projectId, relPath, title }: { projectId: string; relPath: 
 
 function InfoDialog({ title, message }: { title: string; message: string }) {
   const { actions } = useApp();
+  const { t } = useI18n();
   return (
     <GlassDialog
       open
@@ -748,7 +765,7 @@ function InfoDialog({ title, message }: { title: string; message: string }) {
             onClick={() => actions.closeDialog()}
             data-testid="info-dialog-ok"
           >
-            知道了
+            {t('知道了')}
           </ActionButton>
         </GlassDialogFooter>
       </GlassDialogContent>

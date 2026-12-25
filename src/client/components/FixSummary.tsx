@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useI18n } from '../i18n';
 
 const KNOWN_LABELS = ['现象', '根因', '改法', '影响面', '自测', '验证', '风险'];
 
@@ -31,6 +32,7 @@ function splitFixSummary(summary: string): {
 
 /** Human-readable fix summary — same source as the MR/PR description body (doctor_report.fixSummary). */
 export function FixSummary({ summary }: { summary: string }) {
+  const { t } = useI18n();
   const [expanded, setExpanded] = useState(true);
   const { lead, items, rest } = splitFixSummary(summary);
   return (
@@ -67,7 +69,7 @@ export function FixSummary({ summary }: { summary: string }) {
         aria-controls="fbd-fix-summary-body"
         onClick={() => setExpanded((value) => !value)}
       >
-        {expanded ? '收起说明 ▴' : '展开说明 ▾'}
+        {expanded ? t('收起说明 ▴') : t('展开说明 ▾')}
       </button>
     </div>
   );

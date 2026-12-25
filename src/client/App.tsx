@@ -7,6 +7,7 @@ import { toast as appToaster } from './toast';
 import { ActionButton } from './components/ActionButton';
 import { AppProvider, useApp } from './state/AppContext';
 import { useAppController, type UseAppControllerOptions } from './state/useAppController';
+import { I18nProvider, useI18n, type Translate, type UiLocale } from './i18n';
 import { ProjectsPage } from './pages/ProjectsPage';
 import { RequirementsPage } from './pages/RequirementsPage';
 import { BugBoardPage } from './pages/BugBoardPage';
@@ -29,10 +30,16 @@ export interface BugDoctorAppProps {
   pickDirectory?: PickDirectory;
   /** Hash routing is on in the real page and Playwright; Storybook turns it off. */
   syncHash?: boolean;
+  /** Controlled UI locale (DSH's locale snapshot); omitted for an internal default. */
+  locale?: UiLocale;
+  /** Optional DSH-bound translator. Standalone previews use the bundled dictionary. */
+  translate?: Translate;
+  onLocaleChange?: (locale: UiLocale) => void;
 }
 
 function AppShell({ pickDirectory }: { pickDirectory?: PickDirectory }) {
   const { state, actions } = useApp();
+  const { t } = useI18n();
   if (!state.snapshot) {
     if (state.streamError) {
       return (
@@ -42,9 +49,13 @@ function AppShell({ pickDirectory }: { pickDirectory?: PickDirectory }) {
               <div className="content">
                 <EmptyState
                   icon={<TriangleAlert size={19} aria-hidden />}
-                  title="无法读取 Bug 医生的数据"
+                  title={t('无法读取 Bug 医生的数据')}
                   description={
-                    <>Host 侧暂时没有响应：{state.streamError}。请确认 DSH 仍在运行，然后重试；已有日志不受影响。</>
+                    <>
+                      {t('Host 侧暂时没有响应：{error}。请确认 DSH 仍在运行，然后重试；已有日志不受影响。', {
+                        error: state.streamError,
+                      })}
+                    </>
                   }
                   action={
                     <ActionButton
@@ -55,7 +66,7 @@ function AppShell({ pickDirectory }: { pickDirectory?: PickDirectory }) {
                         if (typeof window !== 'undefined') window.location.reload();
                       }}
                     >
-                      重新连接
+                      {t('重新连接')}
                     </ActionButton>
                   }
                 />
@@ -65,7 +76,7 @@ function AppShell({ pickDirectory }: { pickDirectory?: PickDirectory }) {
         </div>
       );
     }
-    return <SkeletonPage title="Bug 医生" />;
+    return <SkeletonPage title={t('Bug 医生')} />;
   }
 
   const drawerOpen = state.drawerBugKey !== null;
@@ -105,8 +116,12 @@ function AppShell({ pickDirectory }: { pickDirectory?: PickDirectory }) {
               <div className="fbd-error-banner" role="alert">
                 <TriangleAlert size={15} aria-hidden />
                 <div className="fbd-banner-text">
-                  <strong>实时数据连接中断</strong>
-                  <span>{state.streamError} · 当前展示的是最近一次快照，界面仍可继续操作。</span>{' '}
+                  <strong>{t('实时数据连接中断')}</strong>
+                  <span>
+                    {t('{error} · 当前展示的是最近一次快照，界面仍可继续操作。', {
+                      error: state.streamError,
+                    })}
+                  </span>{' '}
                   <button
                     type="button"
                     className="link fbd-plain-btn"
@@ -114,7 +129,7 @@ function AppShell({ pickDirectory }: { pickDirectory?: PickDirectory }) {
                       if (typeof window !== 'undefined') window.location.reload();
                     }}
                   >
-                    重新连接 →
+                    {t('重新连接 →')}
                   </button>
                 </div>
               </div>
@@ -122,11 +137,11 @@ function AppShell({ pickDirectory }: { pickDirectory?: PickDirectory }) {
             {projectMissing ? (
               <EmptyState
                 icon={<TriangleAlert size={19} aria-hidden />}
-                title="这个项目已不在关联列表里"
-                description="它可能刚被移出，或者链接已经过期。回到项目列表重新进入即可。"
+                title={t('这个项目已不在关联列表里')}
+                description={t('它可能刚被移出，或者链接已经过期。回到项目列表重新进入即可。')}
                 action={
                   <ActionButton tone="primary" size="sm" onClick={() => actions.goProjects()}>
-                    回到项目列表
+                    {t('回到项目列表')}
                   </ActionButton>
                 }
               />
@@ -135,14 +150,14 @@ function AppShell({ pickDirectory }: { pickDirectory?: PickDirectory }) {
             )}
             <div className="sr-only" aria-live="polite" data-testid="route-announcer">
               {route.page === 'projects'
-                ? '项目列表'
+                ? t('项目列表')
                 : route.page === 'settings'
-                  ? '设置'
+                  ? t('设置')
                   : route.tab === 'requirements'
-                    ? '需求与调度'
+                    ? t('需求与调度')
                     : route.tab === 'board'
-                      ? '缺陷工作台'
-                      : '运行历史'}
+                      ? t('缺陷工作台')
+                      : t('运行历史')}
             </div>
           </div>
         </main>
@@ -150,7 +165,7 @@ function AppShell({ pickDirectory }: { pickDirectory?: PickDirectory }) {
       <BugDrawer />
       <DialogHost pickDirectory={pickDirectory} />
       {/* DSH's desktop window controls sit at the top-right; keep notifications clear of them. */}
-      <GlassToaster toaster={appToaster} title="通知" offset={72} />
+      <GlassToaster toaster={appToaster} title={t('通知')} offset={72} />
     </div>
   );
 }
@@ -167,7 +182,34 @@ export function BugDoctorApp({
   initialDialog,
   pickDirectory,
   syncHash = true,
+  locale,
+  translate,
+  onLocaleChange,
 }: BugDoctorAppProps) {
+  return (
+    <I18nProvider locale={locale} translate={translate} onLocaleChange={onLocaleChange}>
+      <BugDoctorAppInner
+        api={api}
+        initialSnapshot={initialSnapshot}
+        initialRoute={initialRoute}
+        initialGroup={initialGroup}
+        initialDialog={initialDialog}
+        pickDirectory={pickDirectory}
+        syncHash={syncHash}
+      />
+    </I18nProvider>
+  );
+}
+
+function BugDoctorAppInner({
+  api,
+  initialSnapshot,
+  initialRoute,
+  initialGroup,
+  initialDialog,
+  pickDirectory,
+  syncHash = true,
+}: Omit<BugDoctorAppProps, 'locale' | 'translate' | 'onLocaleChange'>) {
   const controller = useAppController(api, {
     initialSnapshot,
     initialRoute,

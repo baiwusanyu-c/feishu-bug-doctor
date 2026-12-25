@@ -21,12 +21,14 @@ import { Chip } from '../components/Chip';
 import { AppInput } from '../components/AppInput';
 import { PageHeader } from '../components/PageHeader';
 import { useApp } from '../state/AppContext';
+import { useI18n, type Translate } from '../i18n';
+import type { MessageKey } from '../i18n/messages';
 import type { CredentialKind, CredentialState, VerifyResult } from '../types';
 import type { SettingsSection } from '../state/appReducer';
 import { formatShortDate, formatSyncTime } from '../lib/format';
 import { SECRET_MASK, scrollTopForSection, secretFieldValue } from '../lib/uiState';
 
-const SECTION_META: Array<{ key: SettingsSection; label: string; icon: ReactNode; id: string }> = [
+const SECTION_META: Array<{ key: SettingsSection; label: MessageKey; icon: ReactNode; id: string }> = [
   { key: 'feishu', label: '飞书项目凭证', icon: <KeyRound size={15} aria-hidden />, id: 'fbd-settings-feishu' },
   { key: 'platform', label: '代码平台', icon: <Code2 size={15} aria-hidden />, id: 'fbd-settings-platform' },
   { key: 'notify', label: '飞书机器人通知', icon: <Bell size={15} aria-hidden />, id: 'fbd-settings-notify' },
@@ -40,11 +42,11 @@ const SECTION_META: Array<{ key: SettingsSection; label: string; icon: ReactNode
 
 const DEFAULT_SECRET_FILE = 'C:\\Users\\chenzhihui\\.dsh\\credentials\\feishu.json';
 
-function credentialLabel(cred: CredentialState): { label: string; tone: 'green' | 'amber' | 'neutral' } {
-  if (!cred.configured) return { label: '未配置', tone: 'neutral' };
-  if (cred.verifyStatus === 'connected') return { label: '已连接', tone: 'green' };
-  if (cred.verifyStatus === 'failed') return { label: '验证失败', tone: 'amber' };
-  return { label: '待验证', tone: 'amber' };
+function credentialLabel(cred: CredentialState, t: Translate): { label: string; tone: 'green' | 'amber' | 'neutral' } {
+  if (!cred.configured) return { label: t('未配置'), tone: 'neutral' };
+  if (cred.verifyStatus === 'connected') return { label: t('已连接'), tone: 'green' };
+  if (cred.verifyStatus === 'failed') return { label: t('验证失败'), tone: 'amber' };
+  return { label: t('credential.unverified'), tone: 'amber' };
 }
 
 function persistedResult(cred: CredentialState | undefined): VerifyResult | null {
@@ -130,6 +132,7 @@ function SecretField({
   filePath?: string | null;
 }) {
   const { state, actions } = useApp();
+  const { t } = useI18n();
   const cred = state.snapshot?.settings.credentials[kind];
   const [draft, setDraft] = useState('');
   const [justSaved, setJustSaved] = useState(false);
@@ -174,7 +177,7 @@ function SecretField({
         <span className="field-label">{label}</span>
         {justSaved && (
           <span className="fbd-save-state">
-            <CheckCircle2 size={11} aria-hidden /> 已保存
+            <CheckCircle2 size={11} aria-hidden /> {t('已保存')}
           </span>
         )}
       </div>
@@ -213,10 +216,10 @@ function SecretField({
               void clear();
             }}
             disabled={clearing || saving}
-            aria-label={`清除${label}`}
+            aria-label={t('清除{label}', { label })}
             data-testid={`clear-credential-${kind}`}
           >
-            清除
+            {t('清除')}
           </TextButton>
         )}
       </div>
@@ -239,6 +242,7 @@ function SettingTextField({
   testId?: string;
   onSave?: (value: string) => Promise<boolean>;
 }) {
+  const { t } = useI18n();
   const [draft, setDraft] = useState(value);
   const [saved, setSaved] = useState(false);
   const commit = async (): Promise<void> => {
@@ -273,7 +277,7 @@ function SettingTextField({
           data-testid={testId}
         />
       </div>
-      {saved && <span className="field-note">已保存</span>}
+      {saved && <span className="field-note">{t('已保存')}</span>}
     </div>
   );
 }
@@ -295,13 +299,14 @@ function SettingNumberField({
   testId?: string;
   onSave: (value: number) => Promise<boolean>;
 }) {
+  const { t } = useI18n();
   const [draft, setDraft] = useState(String(value));
   const [saved, setSaved] = useState(false);
   const commit = async (): Promise<void> => {
     if (draft.trim() === String(value)) return;
     const parsed = Number(draft);
     if (!Number.isInteger(parsed) || parsed < min || parsed > max) {
-      toast.error(`${label}需要是 ${min}–${max} 的整数`);
+      toast.error(t('{label}需要是 {min}–{max} 的整数', { label, min, max }));
       setDraft(String(value));
       return;
     }
@@ -332,7 +337,7 @@ function SettingNumberField({
         />
       </div>
       <span className="field-note">
-        {saved ? '已保存 · ' : ''}
+        {saved ? `${t('已保存')} · ` : ''}
         {hint}
       </span>
     </div>
@@ -341,6 +346,7 @@ function SettingNumberField({
 
 export function SettingsPage() {
   const { state, actions } = useApp();
+  const { t, locale } = useI18n();
   const snapshot = state.snapshot;
   const [importResult, setImportResult] = useState<VerifyResult | null>(null);
   const [feishuResult, setFeishuResult] = useState<VerifyResult | null>(null);
@@ -361,10 +367,10 @@ export function SettingsPage() {
   const effectiveFilePath = filePathDraft || feishu.filePath || settings.secretFilePathDefault || DEFAULT_SECRET_FILE;
   const feishuProject = snapshot.projects.find((p) => p.platform === 'yunxiao');
   const githubProject = snapshot.projects.find((p) => p.platform === 'github');
-  const feishuChip = credentialLabel(feishu);
-  const codeupChip = credentialLabel(codeup);
-  const githubChip = credentialLabel(github);
-  const webhookChip = credentialLabel(webhook);
+  const feishuChip = credentialLabel(feishu, t);
+  const codeupChip = credentialLabel(codeup, t);
+  const githubChip = credentialLabel(github, t);
+  const webhookChip = credentialLabel(webhook, t);
   const busySettings = Boolean(state.busy.settings);
 
   const goSection = (section: SettingsSection): void => {
@@ -398,10 +404,10 @@ export function SettingsPage() {
 
   return (
     <>
-      <PageHeader context="设置" title="设置" subtitle="凭证只保存在本机，不回显。" />
+      <PageHeader context={t('设置')} title={t('设置')} subtitle={t('凭证只保存在本机，不回显。')} />
 
       <div className="settings-layout fbd-settings-layout">
-        <aside className="setting-nav fbd-settings-nav" aria-label="设置导航">
+        <aside className="setting-nav fbd-settings-nav" aria-label={t('设置导航')}>
           {SECTION_META.map((item) => (
             <button
               key={item.key}
@@ -411,10 +417,10 @@ export function SettingsPage() {
               data-testid={`settings-nav-${item.key}`}
             >
               {item.icon}
-              {item.label}
+              {t(item.label)}
             </button>
           ))}
-          <p className="sn-note">凭证只保存在本机，不写入仓库。</p>
+          <p className="sn-note">{t('凭证只保存在本机，不写入仓库。')}</p>
         </aside>
 
         <div className="settings-col fbd-settings-col">
@@ -430,9 +436,9 @@ export function SettingsPage() {
                   <span className="sh-ico">
                     <KeyRound size={14} aria-hidden />
                   </span>
-                  飞书项目凭证
+                  {t('飞书项目凭证')}
                 </h3>
-                <p>读取飞书项目需求、缺陷与附件。</p>
+                <p>{t('读取飞书项目需求、缺陷与附件。')}</p>
               </div>
               <Chip tone={feishuChip.tone} dot>
                 {feishuChip.label}
@@ -441,15 +447,15 @@ export function SettingsPage() {
 
             <SecretField
               kind="feishuMcpToken"
-              label="MCP Token"
-              placeholder="粘贴飞书项目 MCP Token"
+              label={t('MCP Token')}
+              placeholder={t('粘贴飞书项目 MCP Token')}
               storageMode={effectiveFeishuMode}
               filePath={effectiveFeishuMode === 'file' ? effectiveFilePath : null}
             />
 
             <div className="fbd-field-row">
-              <div className="field-label">存放位置</div>
-              <div className="radio-row fbd-radio-row" role="radiogroup" aria-label="MCP Token 存放位置">
+              <div className="field-label">{t('存放位置')}</div>
+              <div className="radio-row fbd-radio-row" role="radiogroup" aria-label={t('MCP Token 存放位置')}>
                 <label className="fbd-radio">
                   <input
                     type="radio"
@@ -462,7 +468,7 @@ export function SettingsPage() {
                     data-testid="feishu-storage-dsh"
                   />
                   <span className="fbd-radio-dot" aria-hidden />
-                  DSH 凭据库（推荐）
+                  {t('DSH 凭据库（推荐）')}
                 </label>
                 <label className="fbd-radio">
                   <input
@@ -476,13 +482,13 @@ export function SettingsPage() {
                     data-testid="feishu-storage-file"
                   />
                   <span className="fbd-radio-dot" aria-hidden />
-                  自定义文件
+                  {t('自定义文件')}
                 </label>
               </div>
               {effectiveFeishuMode === 'file' && (
                 <div className="fbd-field-inline">
                   <AppInput
-                    aria-label="自定义凭证文件绝对路径"
+                    aria-label={t('自定义凭证文件绝对路径')}
                     size="md"
                     value={filePathDraft || effectiveFilePath}
                     onValueChange={(value) => setFilePathDraft(value)}
@@ -499,10 +505,10 @@ export function SettingsPage() {
                     className="!w-full"
                     data-testid="feishu-file-path"
                   />
-                  <span className="field-note">自定义文件为明文，请自行保管。</span>
+                  <span className="field-note">{t('自定义文件为明文，请自行保管。')}</span>
                 </div>
               )}
-              <div className="field-note">修改后需重新验证。</div>
+              <div className="field-note">{t('修改后需重新验证。')}</div>
             </div>
 
             <div className="foot-line">
@@ -517,11 +523,11 @@ export function SettingsPage() {
                 }}
                 data-testid="import-feishu-token"
               >
-                从全局 MCP 导入
+                {t('从全局 MCP 导入')}
               </ActionButton>
               <VerifyButton
                 kind="feishu"
-                label="验证连接"
+                label={t('验证连接')}
                 icon={<ShieldCheck size={13} />}
                 testId="verify-feishu"
                 onResult={setFeishuResult}
@@ -532,7 +538,9 @@ export function SettingsPage() {
               <VerifyOutput
                 result={feishuResult}
                 persisted={persistedResult(feishu)}
-                persistedPrefix={`上次验证 ${feishu.verifiedAt ? formatShortDate(feishu.verifiedAt, true) : '—'} · `}
+                persistedPrefix={t('上次验证 {date} · ', {
+                  date: feishu.verifiedAt ? formatShortDate(feishu.verifiedAt, true, undefined, locale) : '—',
+                })}
                 testId="feishu-verify-result"
               />
             </div>
@@ -550,27 +558,27 @@ export function SettingsPage() {
                   <span className="sh-ico">
                     <Code2 size={14} aria-hidden />
                   </span>
-                  代码平台
+                  {t('代码平台')}
                 </h3>
-                <p>按 remote 主机名自动路由云效 / GitHub。</p>
+                <p>{t('按 remote 主机名自动路由云效 / GitHub。')}</p>
               </div>
-              <Chip tone="neutral">API 凭据</Chip>
+              <Chip tone="neutral">{t('API 凭据')}</Chip>
             </div>
 
             <div className="platform-grid fbd-platform-grid">
               <div className="platform-box fbd-platform-box">
                 <div className="pb-title">
-                  <span>云效 Codeup</span>
+                  <span>{t('云效 Codeup')}</span>
                   <Chip tone={codeupChip.tone} dot>
                     {codeupChip.label}
                   </Chip>
                 </div>
-                <div className="pb-sub">组织 {settings.codeupOrgHint ?? '自动识别'} · PAT</div>
-                <SecretField kind="codeupPat" label="云效 PAT" placeholder="粘贴云效个人访问令牌" />
+                <div className="pb-sub">{t('组织 {org} · PAT', { org: settings.codeupOrgHint ?? t('自动识别') })}</div>
+                <SecretField kind="codeupPat" label={t('云效 PAT')} placeholder={t('粘贴云效个人访问令牌')} />
                 <div className="pb-actions fbd-row-actions">
                   <VerifyButton
                     kind="codeup"
-                    label="自检"
+                    label={t('自检')}
                     projectId={feishuProject?.id}
                     testId="verify-codeup"
                     onResult={setCodeupResult}
@@ -582,7 +590,7 @@ export function SettingsPage() {
                     target="_blank"
                     rel="noreferrer"
                   >
-                    获取个人访问令牌 <ExternalLink size={11} aria-hidden />
+                    {t('获取个人访问令牌')} <ExternalLink size={11} aria-hidden />
                   </a>
                 </div>
                 <div className="fbd-platform-result">
@@ -601,12 +609,12 @@ export function SettingsPage() {
                     {githubChip.label}
                   </Chip>
                 </div>
-                <div className="pb-sub">{settings.githubAccountHint ?? 'fine-grained PAT · 仅目标仓库'}</div>
-                <SecretField kind="githubPat" label="GitHub PAT" placeholder="粘贴 fine-grained PAT" />
+                <div className="pb-sub">{settings.githubAccountHint ?? t('fine-grained PAT · 仅目标仓库')}</div>
+                <SecretField kind="githubPat" label={t('GitHub PAT')} placeholder={t('粘贴 fine-grained PAT')} />
                 <div className="pb-actions fbd-row-actions">
                   <VerifyButton
                     kind="github"
-                    label="自检"
+                    label={t('自检')}
                     projectId={githubProject?.id}
                     testId="verify-github"
                     onResult={setGithubResult}
@@ -618,7 +626,7 @@ export function SettingsPage() {
                     target="_blank"
                     rel="noreferrer"
                   >
-                    创建 fine-grained PAT <ExternalLink size={11} aria-hidden />
+                    {t('创建 fine-grained PAT')} <ExternalLink size={11} aria-hidden />
                   </a>
                 </div>
                 <div className="fbd-platform-result">
@@ -631,7 +639,7 @@ export function SettingsPage() {
               </div>
             </div>
             <div className="field-note" style={{ marginTop: 10 }}>
-              推送走本机 git 凭据；PAT 仅用于 MR / PR。
+              {t('推送走本机 git 凭据；PAT 仅用于 MR / PR。')}
             </div>
           </section>
 
@@ -647,20 +655,20 @@ export function SettingsPage() {
                   <span className="sh-ico">
                     <Bell size={14} aria-hidden />
                   </span>
-                  飞书机器人通知
+                  {t('飞书机器人通知')}
                 </h3>
-                <p>诊治结束后把摘要推到飞书群。</p>
+                <p>{t('诊治结束后把摘要推到飞书群。')}</p>
               </div>
               <Chip tone={webhookChip.tone} dot>
-                {webhook.configured ? '已开启' : '未配置'}
+                {webhook.configured ? t('已开启') : t('未配置')}
               </Chip>
             </div>
 
-            <SecretField kind="feishuBotWebhook" label="Webhook" placeholder="粘贴群机器人 Webhook URL" />
-            <SecretField kind="feishuBotSecret" label="签名密钥" placeholder="可选：群机器人的签名密钥" />
+            <SecretField kind="feishuBotWebhook" label={t('Webhook')} placeholder={t('粘贴群机器人 Webhook URL')} />
+            <SecretField kind="feishuBotSecret" label={t('签名密钥')} placeholder={t('可选：群机器人的签名密钥')} />
 
             <div className="fbd-field-row">
-              <div className="radio-row fbd-radio-row" role="radiogroup" aria-label="测试消息格式">
+              <div className="radio-row fbd-radio-row" role="radiogroup" aria-label={t('测试消息格式')}>
                 <label className="fbd-radio">
                   <input
                     type="radio"
@@ -673,7 +681,7 @@ export function SettingsPage() {
                     data-testid="notify-card"
                   />
                   <span className="fbd-radio-dot" aria-hidden />
-                  消息卡片
+                  {t('消息卡片')}
                 </label>
                 <label className="fbd-radio">
                   <input
@@ -687,11 +695,11 @@ export function SettingsPage() {
                     data-testid="notify-text"
                   />
                   <span className="fbd-radio-dot" aria-hidden />
-                  纯文本
+                  {t('纯文本')}
                 </label>
                 {notifySaved && (
                   <span className="fbd-save-state">
-                    <CheckCircle2 size={11} aria-hidden /> 已保存
+                    <CheckCircle2 size={11} aria-hidden /> {t('已保存')}
                   </span>
                 )}
               </div>
@@ -699,11 +707,11 @@ export function SettingsPage() {
 
             <div className="foot-line" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
               <span className="field-note" style={{ margin: 0 }}>
-                发送失败不影响诊治。
+                {t('发送失败不影响诊治。')}
               </span>
               <VerifyButton
                 kind="notify"
-                label="发送测试消息"
+                label={t('发送测试消息')}
                 icon={<Send size={13} />}
                 testId="send-test-notify"
                 onResult={setNotifyResult}
@@ -714,12 +722,16 @@ export function SettingsPage() {
                 result={notifyResult}
                 persisted={persistedResult(webhook)}
                 persistedPrefix={
-                  webhook.verifiedAt ? `上次验证 ${formatShortDate(webhook.verifiedAt, true)} · ` : undefined
+                  webhook.verifiedAt
+                    ? t('上次验证 {date} · ', {
+                        date: formatShortDate(webhook.verifiedAt, true, undefined, locale),
+                      })
+                    : undefined
                 }
                 testId="notify-verify-result"
               />
             </div>
-            {secret.configured && <span className="sr-only">签名密钥已配置</span>}
+            {secret.configured && <span className="sr-only">{t('签名密钥已配置')}</span>}
           </section>
 
           {/* ④ 诊治默认值 */}
@@ -734,53 +746,53 @@ export function SettingsPage() {
                   <span className="sh-ico">
                     <Settings2 size={14} aria-hidden />
                   </span>
-                  诊治默认值
+                  {t('诊治默认值')}
                 </h3>
-                <p>修改即自动保存。</p>
+                <p>{t('修改即自动保存。')}</p>
               </div>
-              <Chip tone="neutral">即时生效</Chip>
+              <Chip tone="neutral">{t('即时生效')}</Chip>
             </div>
             <div className="defaults-grid fbd-defaults-grid">
               <SettingNumberField
-                label="夜间并发上限"
+                label={t('夜间并发上限')}
                 value={settings.concurrency}
                 min={1}
                 max={20}
-                hint="超出后排队。"
+                hint={t('超出后排队。')}
                 testId="settings-concurrency"
                 onSave={(value) => actions.setSettings({ concurrency: value })}
               />
               <SettingNumberField
-                label="自检最大轮次"
+                label={t('自检最大轮次')}
                 value={settings.selfCheckMaxRounds}
                 min={1}
                 max={10}
-                hint="超限记 not-completed。"
+                hint={t('超限记 not-completed。')}
                 testId="settings-self-check-rounds"
                 onSave={(value) => actions.setSettings({ selfCheckMaxRounds: value })}
               />
               <SettingTextField
-                label=".doctor-log 目录名"
+                label={t('.doctor-log 目录名')}
                 value={settings.doctorLogDir}
                 placeholder=".doctor-log"
                 testId="settings-log-dir"
                 onSave={(value) => actions.setSettings({ doctorLogDir: value })}
               />
-              <SettingTextField label="数据目录" value={settings.dataDir} readOnly testId="settings-data-dir" />
+              <SettingTextField label={t('数据目录')} value={settings.dataDir} readOnly testId="settings-data-dir" />
             </div>
             <div className="foot-line" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
               <span className="field-note" style={{ margin: 0 }}>
-                运行中可随时手动终止。
+                {t('运行中可随时手动终止。')}
               </span>
               <span className={`fbd-save-state${busySettings ? ' is-saving' : ''}`} data-testid="settings-save-state">
                 {busySettings ? (
                   <>
-                    <LoaderCircle size={11} className="animate-spin" aria-hidden /> 保存中…
+                    <LoaderCircle size={11} className="animate-spin" aria-hidden /> {t('保存中…')}
                   </>
                 ) : (
                   <>
-                    <CheckCircle2 size={11} aria-hidden /> 已保存
-                    {settings.savedAt ? ` · ${formatSyncTime(settings.savedAt)}` : ''}
+                    <CheckCircle2 size={11} aria-hidden /> {t('已保存')}
+                    {settings.savedAt ? ` · ${formatSyncTime(settings.savedAt, locale)}` : ''}
                   </>
                 )}
               </span>

@@ -23,6 +23,7 @@ import { PageHeader } from '../components/PageHeader';
 import { ProjectTabs } from '../components/ProjectTabs';
 import { RowMenu } from '../components/RowMenu';
 import { useApp } from '../state/AppContext';
+import { useI18n } from '../i18n';
 import type { Project, Requirement, Snapshot, StatusMapping, Trigger } from '../types';
 import {
   describeTrigger,
@@ -71,8 +72,11 @@ function statusOptions(current: string): string[] {
 
 function TriggerRow({ trigger, project, busy }: { trigger: Trigger; project: Project; busy: boolean }) {
   const { actions } = useApp();
-  const info = describeTrigger(trigger);
-  const switchLabel = `${trigger.enabled ? '暂停' : '启用'}触发规则：${info.title}`;
+  const { t, locale } = useI18n();
+  const info = describeTrigger(trigger, locale);
+  const switchLabel = trigger.enabled
+    ? t('暂停触发规则：{title}', { title: info.title })
+    : t('启用触发规则：{title}', { title: info.title });
   return (
     <div className="trigger-row fbd-trigger-row" data-testid={`trigger-row-${trigger.id}`}>
       <span className="tr-icon">
@@ -82,7 +86,7 @@ function TriggerRow({ trigger, project, busy }: { trigger: Trigger; project: Pro
         <span className="tr-title">{info.title}</span>
         <span className="tr-sub">{info.subtitle}</span>
       </div>
-      <span className="tr-next">{formatTriggerNext(trigger)}</span>
+      <span className="tr-next">{formatTriggerNext(trigger, locale)}</span>
       <span className="fbd-switch-only">
         <Switch
           label={switchLabel}
@@ -95,15 +99,15 @@ function TriggerRow({ trigger, project, busy }: { trigger: Trigger; project: Pro
         />
       </span>
       <RowMenu
-        ariaLabel={`触发规则 ${info.title} 的更多操作`}
+        ariaLabel={t('触发规则 {title} 的更多操作', { title: info.title })}
         items={[
           {
-            label: '编辑规则',
+            label: t('编辑规则'),
             icon: <Pencil size={14} aria-hidden />,
             onSelect: () => actions.openTriggerDialog(trigger.reqId, trigger),
           },
           {
-            label: '删除规则',
+            label: t('删除规则'),
             icon: <Trash2 size={14} aria-hidden />,
             destructive: true,
             separatorBefore: true,
@@ -125,6 +129,7 @@ function RequirementCard({
   snapshot: Snapshot;
 }) {
   const { state, actions } = useApp();
+  const { t, locale } = useI18n();
   const triggers = snapshot.triggers.filter((t) => t.reqId === requirement.id);
   const run = latestRunForRequirement(snapshot, requirement.id);
   const branches = Array.from(
@@ -133,7 +138,9 @@ function RequirementCard({
   const branchBusy = Boolean(state.busy[`branch:${requirement.id}`]);
   const pendingLoading = state.pendingRefresh[requirement.id]?.status === 'loading';
   const scheduleDisabled = !project.trellisOk;
-  const lastRunText = run ? `上次运行 ${formatShortDate(run.startedAt, true)}` : '尚未运行 · 等待首次触发';
+  const lastRunText = run
+    ? t('上次运行 {date}', { date: formatShortDate(run.startedAt, true, undefined, locale) })
+    : t('尚未运行 · 等待首次触发');
   const pullPending = async (): Promise<void> => {
     await actions.refreshPending(requirement.id, true);
     actions.openBoard(requirement.id, { group: 'pending' });
@@ -148,16 +155,18 @@ function RequirementCard({
             <Chip tone="blue">{requirement.status}</Chip>
           </div>
           <div className="req-sub">
-            关联工作项 {requirement.linkedWorkItemCount} 个 · 我负责的待处理缺陷 <b>{requirement.pendingDefectCount}</b>{' '}
-            个
+            {t('关联工作项 {linked} 个 · 我负责的待处理缺陷 {pending} 个', {
+              linked: requirement.linkedWorkItemCount,
+              pending: requirement.pendingDefectCount,
+            })}
           </div>
           <div className="req-branch fbd-req-branch">
             <span className="fbd-branch-label">
-              <GitBranch size={13} aria-hidden /> 开发主分支
+              <GitBranch size={13} aria-hidden /> {t('开发主分支')}
             </span>
             <div className="fbd-branch-select fbd-select-wrap">
               <GlassSelect
-                label={`开发主分支：${requirement.title}`}
+                label={t('开发主分支：{title}', { title: requirement.title })}
                 options={branches.map((branch) => ({ value: branch, label: <span className="mono">{branch}</span> }))}
                 value={requirement.developmentBranch}
                 onValueChange={(branch) => {
@@ -168,21 +177,21 @@ function RequirementCard({
                 className="!w-full"
               />
             </div>
-            <span className="caption">MR / PR 的目标分支</span>
+            <span className="caption">{t('MR / PR 的目标分支')}</span>
           </div>
         </div>
         <div className="req-actions">
           <a className="link" href={requirement.url} target="_blank" rel="noreferrer" style={{ fontSize: 12 }}>
-            飞书 <ExternalLink size={13} aria-hidden />
+            {t('飞书')} <ExternalLink size={13} aria-hidden />
           </a>
-          <TextButton onClick={() => actions.requestRemoveRequirement(requirement.id)}>解绑</TextButton>
+          <TextButton onClick={() => actions.requestRemoveRequirement(requirement.id)}>{t('解绑')}</TextButton>
         </div>
       </div>
 
       {triggers.length === 0 ? (
         <div className="trigger-list fbd-trigger-list">
           <div className="fbd-trigger-empty">
-            <Clock size={14} aria-hidden /> 还没有触发规则；添加一条后，到点会自动拉取待处理缺陷。
+            <Clock size={14} aria-hidden /> {t('还没有触发规则；添加一条后，到点会自动拉取待处理缺陷。')}
           </div>
         </div>
       ) : (
@@ -204,18 +213,18 @@ function RequirementCard({
             <>
               <span>{lastRunText}</span>
               <span className="sep">·</span>
-              <span className="ok">修复 {run.counts.fixed}</span>
+              <span className="ok">{t('修复 {count}', { count: run.counts.fixed })}</span>
               <span className="sep">·</span>
-              <span className="bad">无法修复 {run.counts.notCompleted}</span>
+              <span className="bad">{t('无法修复 {count}', { count: run.counts.notCompleted })}</span>
               <span className="sep">·</span>
-              <span>跳过 {run.counts.skipped}</span>
+              <span>{t('跳过 {count}', { count: run.counts.skipped })}</span>
               <button
                 type="button"
                 className="link fbd-plain-btn"
                 style={{ marginLeft: 4 }}
                 onClick={() => actions.openRun(run)}
               >
-                查看本轮 →
+                {t('查看本轮 →')}
               </button>
             </>
           ) : (
@@ -231,7 +240,7 @@ function RequirementCard({
             onClick={() => void pullPending()}
             data-testid={`manual-pull-${requirement.workItemId}`}
           >
-            手动拉取
+            {t('手动拉取')}
           </ActionButton>
           <ActionButton
             tone="clear"
@@ -240,22 +249,23 @@ function RequirementCard({
             disabled={scheduleDisabled || branchBusy}
             onClick={() => actions.openTriggerDialog(requirement.id)}
           >
-            添加触发规则
+            {t('添加触发规则')}
           </ActionButton>
         </div>
       </div>
       {scheduleDisabled && (
         <div className="fbd-req-disabled-note">
-          <TriangleAlert size={13} aria-hidden /> 该项目的 Trellis 未初始化，触发规则暂不可编辑。
+          <TriangleAlert size={13} aria-hidden /> {t('该项目的 Trellis 未初始化，触发规则暂不可编辑。')}
         </div>
       )}
-      {run && <span className="sr-only">最近一轮：{runSummaryTitle(run)}</span>}
+      {run && <span className="sr-only">{t('最近一轮：{summary}', { summary: runSummaryTitle(run, locale) })}</span>}
     </article>
   );
 }
 
 export function RequirementsPage({ projectId }: { projectId: string }) {
   const { state, actions } = useApp();
+  const { t, tp, locale } = useI18n();
   const snapshot = state.snapshot;
   const [form, formDispatch] = useReducer(addReqReducer, { value: '', submitting: false, error: null });
   if (!snapshot) return null;
@@ -271,7 +281,7 @@ export function RequirementsPage({ projectId }: { projectId: string }) {
     formDispatch({ type: 'submit' });
     const req = await actions.importRequirement(project.id, value);
     if (req) formDispatch({ type: 'done' });
-    else formDispatch({ type: 'error', message: '没有识别到需求 ID，或该需求已经关联。' });
+    else formDispatch({ type: 'error', message: t('没有识别到需求 ID，或该需求已经关联。') });
   };
 
   const mapping: StatusMapping = project.statusMapping;
@@ -283,22 +293,22 @@ export function RequirementsPage({ projectId }: { projectId: string }) {
     <>
       <PageHeader
         context={project.title}
-        title="需求与调度"
+        title={t('需求与调度')}
         meta={
           <>
             <span className="path">{project.path}</span>
             <span className="dotsep" />
             {project.trellisOk ? (
               <Chip tone="green" dot>
-                Trellis {project.trellisVersion ?? '已集成'}
+                Trellis {project.trellisVersion ?? t('已集成')}
               </Chip>
             ) : (
               <Chip tone="red" dot>
-                Trellis 未初始化
+                {t('Trellis 未初始化')}
               </Chip>
             )}
-            <Chip tone="neutral">{platformShort(project.platform)}</Chip>
-            <Chip tone="neutral">默认分支 {project.defaultBranch}</Chip>
+            <Chip tone="neutral">{platformShort(project.platform, locale)}</Chip>
+            <Chip tone="neutral">{t('默认分支 {branch}', { branch: project.defaultBranch })}</Chip>
           </>
         }
         actions={
@@ -309,7 +319,7 @@ export function RequirementsPage({ projectId }: { projectId: string }) {
             onClick={() => actions.requestRemoveProject(project.id)}
             data-testid="remove-project-button"
           >
-            移出项目
+            {t('移出项目')}
           </ActionButton>
         }
       />
@@ -320,20 +330,22 @@ export function RequirementsPage({ projectId }: { projectId: string }) {
         <div className="fbd-warn-banner" role="alert">
           <TriangleAlert size={16} aria-hidden />
           <div className="fbd-banner-text">
-            <strong>调度已停用：项目缺少 Trellis 生成视图</strong>
+            <strong>{t('调度已停用：项目缺少 Trellis 生成视图')}</strong>
             <div>
-              未找到 <code>.trellis/skills/trellis-start</code>，夜间诊治会被门禁拦截。
+              {t('未找到 {path}，夜间诊治会被门禁拦截。', { path: '.trellis/skills/trellis-start' })}
               <button
                 type="button"
                 className="link fbd-plain-btn"
                 onClick={() =>
                   actions.openInfo(
-                    '修复 Trellis 集成',
-                    '在项目根目录执行 trellis init，确认 .trellis/skills/trellis-start 与 .dsh/skills/trellis-start、.dsh/skills/trellis-finish-work 存在。修复后回到本页重新关联项目或重新体检，再启用调度。',
+                    t('修复 Trellis 集成'),
+                    t(
+                      '在项目根目录执行 trellis init，确认 .trellis/skills/trellis-start 与 .dsh/skills/trellis-start、.dsh/skills/trellis-finish-work 存在。修复后回到本页重新关联项目或重新体检，再启用调度。',
+                    ),
                   )
                 }
               >
-                查看修复指引 →
+                {t('查看修复指引 →')}
               </button>
             </div>
           </div>
@@ -343,28 +355,30 @@ export function RequirementsPage({ projectId }: { projectId: string }) {
       <div className="section-head" style={{ marginTop: 0 }}>
         <div>
           <div className="section-title">
-            关联需求{' '}
+            {t('关联需求')}{' '}
             <span className="caption" style={{ fontWeight: 400 }}>
               · {requirements.length}
             </span>
           </div>
-          <p>缺陷按需求拉取；提交标题的 [需求id]、MR/PR 目标分支（开发主分支）都在这里设。</p>
+          <p>{t('缺陷按需求拉取；提交标题的 [需求id]、MR/PR 目标分支（开发主分支）都在这里设。')}</p>
         </div>
         <button
           type="button"
           className="link fbd-plain-btn"
           style={{ fontSize: 12 }}
-          onClick={() => actions.openLog(project.id, `${snapshot.settings.doctorLogDir}/`, '日志目录')}
+          onClick={() => actions.openLog(project.id, `${snapshot.settings.doctorLogDir}/`, t('日志目录'))}
         >
-          查看日志目录 →
+          {t('查看日志目录 →')}
         </button>
       </div>
 
       {requirements.length === 0 ? (
         <EmptyState
           icon={<CloudUpload size={19} aria-hidden />}
-          title="添加第一个需求"
-          description="粘贴飞书项目需求链接或输入需求 ID；也可以从「我参与的需求」里勾选导入。一个需求可以配多条触发规则。"
+          title={t('添加第一个需求')}
+          description={t(
+            '粘贴飞书项目需求链接或输入需求 ID；也可以从「我参与的需求」里勾选导入。一个需求可以配多条触发规则。',
+          )}
           action={
             <ActionButton
               tone="primary"
@@ -372,7 +386,7 @@ export function RequirementsPage({ projectId }: { projectId: string }) {
               icon={<Plus size={15} />}
               onClick={() => actions.openAddRequirement(project.id)}
             >
-              添加需求
+              {t('添加需求')}
             </ActionButton>
           }
         />
@@ -387,8 +401,8 @@ export function RequirementsPage({ projectId }: { projectId: string }) {
       <div className="card add-req-bar fbd-add-req-bar" data-testid="add-requirement-bar">
         <div className="add-input fbd-add-input">
           <AppInput
-            aria-label="飞书需求链接或需求 ID"
-            placeholder="粘贴飞书需求链接，或输入需求 ID"
+            aria-label={t('飞书需求链接或需求 ID')}
+            placeholder={t('粘贴飞书需求链接，或输入需求 ID')}
             size="md"
             clearable={false}
             start={<Link2 size={15} aria-hidden />}
@@ -412,7 +426,7 @@ export function RequirementsPage({ projectId }: { projectId: string }) {
             onClick={submit}
             data-testid="add-requirement-submit"
           >
-            添加需求
+            {t('添加需求')}
           </ActionButton>
           <ActionButton
             tone="clear"
@@ -421,7 +435,7 @@ export function RequirementsPage({ projectId }: { projectId: string }) {
             onClick={() => actions.openLoadRequirements(project.id)}
             data-testid="load-requirements"
           >
-            从飞书加载我的需求
+            {t('从飞书加载我的需求')}
           </ActionButton>
         </div>
       </div>
@@ -434,17 +448,19 @@ export function RequirementsPage({ projectId }: { projectId: string }) {
       <section className="card status-map fbd-status-map" data-testid="status-map">
         <div className="sm-head">
           <div>
-            <h3>状态名映射</h3>
-            <div className="sm-desc">按你们空间的工作流来改。拉单入口是「待处理」；验收通过后按 ① → ② 依次流转。</div>
+            <h3>{t('状态名映射')}</h3>
+            <div className="sm-desc">
+              {t('按你们空间的工作流来改。拉单入口是「待处理」；验收通过后按 ① → ② 依次流转。')}
+            </div>
           </div>
-          <Chip tone="neutral">项目级</Chip>
+          <Chip tone="neutral">{t('项目级')}</Chip>
         </div>
         <div className="map-flow">
           <div className="map-item">
-            <span className="map-key">拉单入口</span>
+            <span className="map-key">{t('拉单入口')}</span>
             <div className="fbd-status-select">
               <GlassSelect
-                label="拉单入口状态名"
+                label={t('拉单入口状态名')}
                 value={mapping.pending}
                 disabled={Boolean(state.busy[`status-map:${project.id}`])}
                 options={statusOptions(mapping.pending).map((option) => ({ value: option, label: option }))}
@@ -457,10 +473,10 @@ export function RequirementsPage({ projectId }: { projectId: string }) {
           </div>
           <ArrowRight size={15} aria-hidden style={{ color: 'var(--dsw-alias-label-caption)' }} />
           <div className="map-item">
-            <span className="map-key">验收通过 ①</span>
+            <span className="map-key">{t('验收通过 ①')}</span>
             <div className="fbd-status-select">
               <GlassSelect
-                label="验收通过第一步目标状态名"
+                label={t('验收通过第一步目标状态名')}
                 value={mapping.processing}
                 disabled={Boolean(state.busy[`status-map:${project.id}`])}
                 options={statusOptions(mapping.processing).map((option) => ({ value: option, label: option }))}
@@ -473,10 +489,10 @@ export function RequirementsPage({ projectId }: { projectId: string }) {
           </div>
           <ArrowRight size={15} aria-hidden style={{ color: 'var(--dsw-alias-label-caption)' }} />
           <div className="map-item">
-            <span className="map-key">验收通过 ②</span>
+            <span className="map-key">{t('验收通过 ②')}</span>
             <div className="fbd-status-select">
               <GlassSelect
-                label="验收通过第二步目标状态名"
+                label={t('验收通过第二步目标状态名')}
                 value={mapping.verifying}
                 disabled={Boolean(state.busy[`status-map:${project.id}`])}
                 options={statusOptions(mapping.verifying).map((option) => ({ value: option, label: option }))}
@@ -488,11 +504,11 @@ export function RequirementsPage({ projectId }: { projectId: string }) {
             </div>
           </div>
         </div>
-        <div className="map-note">状态名不匹配时会中止该次流转并在缺陷上提示，本地日志与验收结果不受影响。</div>
+        <div className="map-note">{t('状态名不匹配时会中止该次流转并在缺陷上提示，本地日志与验收结果不受影响。')}</div>
       </section>
 
       <div className="sr-only" aria-live="polite">
-        {requirements.length > 0 ? `已关联 ${requirements.length} 个需求。` : '还没有关联需求。'}
+        {requirements.length > 0 ? tp('已关联 {count} 个需求。', requirements.length) : t('还没有关联需求。')}
         <ChevronDown size={12} aria-hidden />
         <Link2 size={12} aria-hidden />
       </div>

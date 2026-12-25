@@ -1,5 +1,6 @@
 import type { BugPhase } from '../types';
 import { cn } from '../lib/format';
+import { useI18n } from '../i18n';
 
 const TONE_CLASS: Record<NonNullable<BugPhase['tone']>, string> = {
   ok: 'is-ok',
@@ -16,15 +17,16 @@ export interface PhaseTimelineProps {
 
 /** The vertical branch-inspired timeline from the drawer; each phase is a real event record. */
 export function PhaseTimeline({ phases, onOpenLog }: PhaseTimelineProps) {
+  const { t } = useI18n();
   if (phases.length === 0) {
     return (
       <div className="fbd-timeline-empty">
-        还没有阶段记录。拉单只完成了发现；开始诊治后会按 worktree → 会话 → 自检 → 提交 → MR 依次出现。
+        {t('还没有阶段记录。拉单只完成了发现；开始诊治后会按 worktree → 会话 → 自检 → 提交 → MR 依次出现。')}
       </div>
     );
   }
   return (
-    <div className="timeline fbd-timeline" role="list" aria-label="诊治时间线">
+    <div className="timeline fbd-timeline" role="list" aria-label={t('诊治时间线')}>
       {phases.map((phase) => (
         <div
           key={phase.id}

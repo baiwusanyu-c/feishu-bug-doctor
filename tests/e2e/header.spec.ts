@@ -120,9 +120,11 @@ test.describe('P1/P2/P3/P5/P6 · 首页品牌区与统一页头', () => {
         return { width: r.width, height: r.height };
       }),
     );
-    expect(buttons).toHaveLength(2);
+    expect(buttons).toHaveLength(3);
     expect(buttons.every((button) => Math.round(button.height) === 40)).toBe(true);
-    expect(Math.abs(buttons[0]!.width - buttons[1]!.width)).toBeLessThanOrEqual(2);
+    expect(
+      Math.max(...buttons.map((button) => button.width)) - Math.min(...buttons.map((button) => button.width)),
+    ).toBeLessThanOrEqual(2);
 
     await gotoApp(page, DEMO_ROUTES.board);
     const header = page.getByTestId('page-header');

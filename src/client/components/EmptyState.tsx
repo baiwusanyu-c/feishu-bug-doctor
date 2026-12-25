@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { cn } from '../lib/format';
+import { useI18n } from '../i18n';
 
 export interface EmptyStateProps {
   icon?: ReactNode;
@@ -21,12 +22,13 @@ export function EmptyState({ icon, title, description, action, className }: Empt
 }
 
 export function SkeletonPage({ title }: { title?: string }) {
+  const { t } = useI18n();
   return (
     <div aria-busy="true" aria-live="polite" className="fbd-root">
       <div className="fbd-scroll">
         <main className="main">
           <div className="content" data-testid="page-loading">
-            {title && <span className="sr-only">正在加载{title}…</span>}
+            {title && <span className="sr-only">{t('正在加载{title}…', { title })}</span>}
             <div className="fbd-skeleton fbd-skeleton-title" style={{ width: 280, height: 30, marginBottom: 12 }} />
             <div className="fbd-skeleton fbd-skeleton-title" style={{ width: 420, height: 14, marginBottom: 24 }} />
             <div className="project-grid">

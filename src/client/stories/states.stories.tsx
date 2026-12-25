@@ -11,7 +11,7 @@ import { GlassToaster } from '@/components/liquid-glass/glass-toast';
 import { toast } from '@/toast';
 import { Switch } from '@/components/liquid-glass/controls/Switch';
 import { DEMO_BUG_KEY, createDemoSnapshot } from '@/lib/fixtures';
-import { REASON_CODE_LABELS, bugChip, bugSubChip, isBugTitleStruck } from '@/lib/format';
+import { REASON_CODES, bugChip, bugSubChip, isBugTitleStruck, reasonCodeLabel } from '@/lib/format';
 import type { Bug } from '@/types';
 
 /**
@@ -104,9 +104,9 @@ function StateBoard() {
           <div className="fbd-sb-panel">
             <h2>reason_code 中文表</h2>
             <div className="fbd-sb-chip-grid">
-              {Object.entries(REASON_CODE_LABELS).map(([code, label]) => (
+              {REASON_CODES.map((code) => (
                 <div className="fbd-sb-chip-cell" key={code}>
-                  <Chip tone="outline">{label}</Chip>
+                  <Chip tone="outline">{reasonCodeLabel(code)}</Chip>
                   <span className="fbd-sb-code">{code}</span>
                 </div>
               ))}

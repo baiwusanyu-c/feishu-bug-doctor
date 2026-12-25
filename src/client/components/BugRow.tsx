@@ -14,6 +14,7 @@ import { ActionButton, TextButton } from './ActionButton';
 import { Chip } from './Chip';
 import { Switch } from './liquid-glass/controls/Switch';
 import { useApp } from '../state/AppContext';
+import { useI18n } from '../i18n';
 import type { Bug, BugGroupKey } from '../types';
 import {
   bugChip,
@@ -41,18 +42,19 @@ function MetaLink({ href, children }: { href: string; children: ReactNode }) {
 }
 
 function BugMeta({ bug, group }: { bug: Bug; group: BugGroupKey }) {
+  const { t, tp, locale } = useI18n();
   if (group === 'pending') {
     return (
       <div className="bug-meta fbd-bug-meta">
-        <span>飞书 {bug.feishuState?.from ?? '待处理'}</span>
+        <span>{t('飞书 {status}', { status: bug.feishuState?.from ?? t('待处理') })}</span>
         <span className="sep">·</span>
-        <span>尚未尝试修复</span>
+        <span>{t('尚未尝试修复')}</span>
         <span className="sep">·</span>
-        <span>无 worktree / 无日志</span>
+        <span>{t('无 worktree / 无日志')}</span>
         <span className="sep">·</span>
-        <span>拉单 {formatShortDate(bug.updatedAt, true)}</span>
+        <span>{t('拉单 {date}', { date: formatShortDate(bug.updatedAt, true, 'Asia/Shanghai', locale) })}</span>
         <MetaLink href={bug.url}>
-          <ExternalLink size={12} aria-hidden /> 飞书缺陷
+          <ExternalLink size={12} aria-hidden /> {t('飞书缺陷')}
         </MetaLink>
       </div>
     );
@@ -66,14 +68,14 @@ function BugMeta({ bug, group }: { bug: Bug; group: BugGroupKey }) {
               <GitBranch size={12} aria-hidden /> {bug.branch}
             </span>
           )}
-          <span>{bug.elapsedLabel ?? bug.statusDetail ?? '修复会话运行中'}</span>
+          <span>{bug.elapsedLabel ?? bug.statusDetail ?? t('修复会话运行中')}</span>
         </div>
-        <div className="fbd-fix-progress" aria-label="诊治进行中">
+        <div className="fbd-fix-progress" aria-label={t('诊治进行中')}>
           <div className="fbd-progress-track">
             <div className="fbd-progress-fill" />
           </div>
           <span className="sr-only" aria-live="polite">
-            {bug.status === 'self_check' ? '第 2 轮自检 · 自检子代理运行中' : '修复会话运行中'}
+            {bug.status === 'self_check' ? t('第 2 轮自检 · 自检子代理运行中') : t('修复会话运行中')}
           </span>
         </div>
       </>
@@ -89,12 +91,12 @@ function BugMeta({ bug, group }: { bug: Bug; group: BugGroupKey }) {
         )}
         {bug.selfCheck?.passed && (
           <span>
-            <CheckCircle2 size={12} aria-hidden /> 自检 {bug.selfCheck.rounds} 轮通过
+            <CheckCircle2 size={12} aria-hidden /> {tp('自检 {rounds} 轮通过', bug.selfCheck.rounds)}
           </span>
         )}
         {bug.branchMergedIntoAcceptance && (
           <span>
-            <GitMerge size={12} aria-hidden /> 已合入验收分支
+            <GitMerge size={12} aria-hidden /> {t('已合入验收分支')}
           </span>
         )}
         {bug.mr && (
@@ -110,12 +112,20 @@ function BugMeta({ bug, group }: { bug: Bug; group: BugGroupKey }) {
       <div className="bug-meta fbd-bug-meta">
         {bug.feishuState?.failed ? (
           <>
-            <span>飞书流转失败 · 状态仍为 {bug.feishuState.from ?? '待处理'}</span>
+            <span>
+              {t('飞书流转失败 · 状态仍为 {status}', {
+                status: bug.feishuState.from ?? t('待处理'),
+              })}
+            </span>
             {bug.feishuState.message && <span className="sep">·</span>}
             {bug.feishuState.message && <span>{bug.feishuState.message}</span>}
           </>
         ) : (
-          <span>验收反馈：通过 · 飞书 → {bug.feishuState?.to ?? '待验证'}</span>
+          <span>
+            {t('验收反馈：通过 · 飞书 → {status}', {
+              status: bug.feishuState?.to ?? t('待验证'),
+            })}
+          </span>
         )}
         {bug.acceptanceFeedback && <span>「{bug.acceptanceFeedback}」</span>}
       </div>
@@ -125,11 +135,11 @@ function BugMeta({ bug, group }: { bug: Bug; group: BugGroupKey }) {
     const interrupted = bug.status === 'interrupted';
     return (
       <div className="bug-meta fbd-bug-meta">
-        <span>{bug.reason ?? bug.statusDetail ?? '本次诊治未完成'}</span>
+        <span>{bug.reason ?? bug.statusDetail ?? t('本次诊治未完成')}</span>
         {bug.supplementNote && (
           <>
             <span className="sep">·</span>
-            <span>补充：{bug.supplementNote}</span>
+            <span>{t('补充：{note}', { note: bug.supplementNote })}</span>
           </>
         )}
         {bug.elapsedLabel && (
@@ -140,7 +150,7 @@ function BugMeta({ bug, group }: { bug: Bug; group: BugGroupKey }) {
         )}
         {interrupted && (
           <span className="fbd-meta-badge">
-            <ShieldAlert size={12} aria-hidden /> 已终止
+            <ShieldAlert size={12} aria-hidden /> {t('已终止')}
           </span>
         )}
       </div>
@@ -151,21 +161,24 @@ function BugMeta({ bug, group }: { bug: Bug; group: BugGroupKey }) {
     <div className="bug-meta fbd-bug-meta">
       {bug.ignored ? (
         <>
-          <span>忽略时状态：{bug.ignoredAtFeishuState ?? '待处理'}</span>
+          <span>{t('忽略时状态：{status}', { status: bug.ignoredAtFeishuState ?? t('待处理') })}</span>
           <span className="sep">·</span>
-          <span>飞书状态变化后会自动解除</span>
+          <span>{t('飞书状态变化后会自动解除')}</span>
         </>
       ) : (
         <>
           <span>
-            矩阵 #{bug.matrixRule ?? '—'}：{skipRuleDescription(bug.matrixRule)}
+            {t('矩阵 #{rule}：{description}', {
+              rule: bug.matrixRule ?? '—',
+              description: skipRuleDescription(bug.matrixRule, locale),
+            })}
           </span>
           <span className="sep">·</span>
-          <span>本轮不修改</span>
+          <span>{t('本轮不修改')}</span>
         </>
       )}
       <MetaLink href={bug.url}>
-        <ExternalLink size={12} aria-hidden /> 飞书缺陷
+        <ExternalLink size={12} aria-hidden /> {t('飞书缺陷')}
       </MetaLink>
     </div>
   );
@@ -183,9 +196,10 @@ export interface BugRowProps {
  */
 export function BugRow({ bug, group: forcedGroup }: BugRowProps) {
   const { state, actions } = useApp();
+  const { t, locale } = useI18n();
   const group = forcedGroup ?? bugGroupOf(bug);
-  const chip = bugChip(bug);
-  const sub = bugSubChip(bug);
+  const chip = bugChip(bug, locale);
+  const sub = bugSubChip(bug, locale);
   const busyKey =
     group === 'pending' || group === 'unfixable'
       ? `fix:${bug.bugKey}`
@@ -220,11 +234,11 @@ export function BugRow({ bug, group: forcedGroup }: BugRowProps) {
             {chip.label}
           </Chip>
           {sub && <Chip tone={sub.tone}>{sub.label}</Chip>}
-          {reworkChip && <Chip tone="neutral">返工 ×{bug.reworkCount}</Chip>}
+          {reworkChip && <Chip tone="neutral">{t('返工 ×{count}', { count: bug.reworkCount })}</Chip>}
         </div>
         <BugMeta bug={bug} group={group} />
         {group === 'ignored' && bug.status === 'skipped_by_matrix' && bug.reason && (
-          <div className="fbd-bug-extra">{bugSubtitle(bug)}</div>
+          <div className="fbd-bug-extra">{bugSubtitle(bug, locale)}</div>
         )}
       </div>
 
@@ -239,7 +253,7 @@ export function BugRow({ bug, group: forcedGroup }: BugRowProps) {
               onClick={() => actions.startManualFix(bug.bugKey)}
               data-testid={`start-fix-${bug.bugId}`}
             >
-              立即诊治
+              {t('立即诊治')}
             </ActionButton>
             <TextButton
               onClick={() => {
@@ -247,7 +261,7 @@ export function BugRow({ bug, group: forcedGroup }: BugRowProps) {
               }}
               disabled={Boolean(state.busy[`ignore:${bug.bugKey}`])}
             >
-              忽略
+              {t('忽略')}
             </TextButton>
           </>
         )}
@@ -260,11 +274,9 @@ export function BugRow({ bug, group: forcedGroup }: BugRowProps) {
               onClick={() => actions.requestAbort(bug.bugKey)}
               data-testid={`abort-${bug.bugId}`}
             >
-              终止
+              {t('终止')}
             </ActionButton>
-            {bug.statusDetail && (
-              <span className="caption fbd-fix-caption">{bug.status === 'self_check' ? '不定进度' : '不定进度'}</span>
-            )}
+            {bug.statusDetail && <span className="caption fbd-fix-caption">{t('不定进度')}</span>}
           </>
         )}
 
@@ -278,7 +290,7 @@ export function BugRow({ bug, group: forcedGroup }: BugRowProps) {
               onClick={open}
               data-testid={`go-accept-${bug.bugId}`}
             >
-              去验收
+              {t('去验收')}
             </ActionButton>
             <TextButton
               onClick={() => {
@@ -286,7 +298,7 @@ export function BugRow({ bug, group: forcedGroup }: BugRowProps) {
               }}
               disabled={Boolean(state.busy[`ignore:${bug.bugKey}`])}
             >
-              忽略
+              {t('忽略')}
             </TextButton>
           </>
         )}
@@ -302,7 +314,7 @@ export function BugRow({ bug, group: forcedGroup }: BugRowProps) {
                 onClick={() => actions.retryTransition(bug.bugKey)}
                 data-testid={`retry-transition-${bug.bugId}`}
               >
-                重试流转
+                {t('重试流转')}
               </ActionButton>
             )}
             {bug.mr?.merged && bug.worktree && (
@@ -312,10 +324,10 @@ export function BugRow({ bug, group: forcedGroup }: BugRowProps) {
                 onClick={() => actions.requestCleanup(bug.bugKey)}
                 data-testid={`cleanup-${bug.bugId}`}
               >
-                清理 worktree…
+                {t('清理 worktree…')}
               </ActionButton>
             )}
-            {!bug.feishuState?.failed && <TextButton onClick={open}>查看 →</TextButton>}
+            {!bug.feishuState?.failed && <TextButton onClick={open}>{t('查看 →')}</TextButton>}
           </>
         )}
 
@@ -328,7 +340,7 @@ export function BugRow({ bug, group: forcedGroup }: BugRowProps) {
               onClick={open}
               data-testid={`supplement-${bug.bugId}`}
             >
-              补充说明…
+              {t('补充说明…')}
             </ActionButton>
             <ActionButton
               tone="clear"
@@ -337,7 +349,7 @@ export function BugRow({ bug, group: forcedGroup }: BugRowProps) {
               onClick={() => actions.startManualFix(bug.bugKey)}
               data-testid={`retry-fix-${bug.bugId}`}
             >
-              重试
+              {t('重试')}
             </ActionButton>
             <TextButton
               onClick={() => {
@@ -345,7 +357,7 @@ export function BugRow({ bug, group: forcedGroup }: BugRowProps) {
               }}
               disabled={Boolean(state.busy[`ignore:${bug.bugKey}`])}
             >
-              忽略
+              {t('忽略')}
             </TextButton>
           </>
         )}
@@ -353,7 +365,9 @@ export function BugRow({ bug, group: forcedGroup }: BugRowProps) {
         {group === 'ignored' && (
           <span className="fbd-switch-only">
             <Switch
-              label={`${bug.ignored ? '取消忽略' : '忽略'}：${bug.title}`}
+              label={
+                bug.ignored ? t('取消忽略：{title}', { title: bug.title }) : t('忽略：{title}', { title: bug.title })
+              }
               size="sm"
               checked={bug.ignored}
               disabled={Boolean(state.busy[`ignore:${bug.bugKey}`])}

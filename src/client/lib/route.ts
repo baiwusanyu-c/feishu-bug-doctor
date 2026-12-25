@@ -78,9 +78,3 @@ export function readInitialRoute(): AppRoute {
   if (typeof window === 'undefined') return { page: 'projects' };
   return parseRoute(window.location.hash);
 }
-
-export const TAB_LABELS: Record<ProjectTab, string> = {
-  requirements: '需求与调度',
-  board: '缺陷工作台',
-  runs: '运行历史',
-};

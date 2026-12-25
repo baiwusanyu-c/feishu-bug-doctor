@@ -26,11 +26,16 @@ export interface DirectoryPickerSources {
 
 export type PickDirectory = () => Promise<string | null>;
 
+const UNAVAILABLE_ZH = '当前环境没有可用的系统文件夹选择器，请直接输入项目文件夹的绝对路径。';
+
 /**
  * Build the picker call used by the UI. Cancellation is `null`; a missing integration throws
  * an actionable error instead of silently opening a file input that cannot give an absolute path.
  */
-export function createDirectoryPicker(sources: DirectoryPickerSources): PickDirectory {
+export function createDirectoryPicker(
+  sources: DirectoryPickerSources,
+  unavailableMessage: string = UNAVAILABLE_ZH,
+): PickDirectory {
   return async () => {
     if (sources.desktop && typeof sources.desktop.pick === 'function') {
       return sources.desktop.pick();
@@ -38,7 +43,7 @@ export function createDirectoryPicker(sources: DirectoryPickerSources): PickDire
     if (sources.uiWorkspace && typeof sources.uiWorkspace.pickDirectory === 'function') {
       return sources.uiWorkspace.pickDirectory();
     }
-    throw new Error('当前环境没有可用的系统文件夹选择器，请直接输入项目文件夹的绝对路径。');
+    throw new Error(unavailableMessage);
   };
 }
 
