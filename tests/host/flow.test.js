@@ -205,6 +205,35 @@ describe('待修复池 → 单 bug 手动诊治 → 验收闭环', () => {
     expect(latest.doc.rework_count).toBe(1);
   });
 
+  it('rejected rework interrupted by user keeps acceptanceStatus/feedback for 继续修复', async () => {
+    const h = await hostWithDefects([makeDefect('9014')]);
+    await h.service.refreshPending(h.requirement.id);
+    const bugKey = `${h.project.id}:9014`;
+    const first = await h.service.startManualFix(bugKey);
+    await h.service.runner.waitForIdle();
+    let release;
+    const gate = new Promise((resolve) => {
+      release = resolve;
+    });
+    h.driver.state.blocker = async () => {
+      await gate;
+    };
+    const rejected = await h.service.reject(bugKey, '虚线颜色不对');
+    await waitUntil(() => h.driver.state.calls.length === 2);
+    await h.service.abortFix(bugKey);
+    release();
+    await h.service.runner.waitForIdle();
+
+    const bug = await h.service.getBug(bugKey);
+    expect(bug.status).toBe('interrupted');
+    expect(bug.acceptanceStatus).toBe('rejected');
+    expect(bug.acceptanceFeedback).toBe('虚线颜色不对');
+    const run = await h.service.getRun(rejected.runKey);
+    expect(run.counts.notCompleted).toBe(0);
+    expect(run.counts.interrupted).toBe(1);
+    expect(first.runKey).not.toBe(rejected.runKey);
+  });
+
   it('not_completed → addSupplement → 返工成功', async () => {
     const h = await hostWithDefects([makeDefect('9003')]);
     await h.service.refreshPending(h.requirement.id);

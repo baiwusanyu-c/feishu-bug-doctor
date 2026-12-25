@@ -854,7 +854,6 @@ export class Runner {
       for (const bug of bugs) {
         if (['queued', 'fixing', 'self_check'].includes(bug.status)) {
           bug.status = 'interrupted';
-          bug.acceptanceStatus = null;
           bug.reasonCode = 'other';
           bug.reason = `运行异常中止：${String(message).slice(0, 300)}`;
           bug.statusDetail = bug.reason;
@@ -1661,8 +1660,6 @@ export class Runner {
       if (b.status === 'interrupted') return;
       if (b.status === 'completed' || b.status === 'not_completed') return;
       b.status = 'interrupted';
-      b.acceptanceStatus = null;
-      b.acceptanceFeedback = null;
       b.reasonCode = 'other';
       b.reason = '用户终止 · 本次 session 已取消';
       b.statusDetail = '用户终止 · 本次 session 已取消';
@@ -1709,8 +1706,6 @@ export class Runner {
     const updated = await this._patchBug(bugKey, (b) => {
       if (!['queued', 'fixing', 'self_check'].includes(b.status)) return;
       b.status = 'interrupted';
-      b.acceptanceStatus = null;
-      b.acceptanceFeedback = null;
       b.reasonCode = 'other';
       b.reason = '用户终止 · 本次 session 已取消';
       b.statusDetail = '用户终止 · 本次 session 已取消';
@@ -1803,7 +1798,6 @@ export class Runner {
         for (const bug of bugs) {
           if (!['queued', 'fixing', 'self_check'].includes(bug.status)) continue;
           bug.status = 'interrupted';
-          bug.acceptanceStatus = null;
           bug.reasonCode = 'other';
           bug.reason = '进程重启 · 本次修复会话已中断，可在 UI 补充说明或重试';
           bug.statusDetail = bug.reason;
@@ -1828,7 +1822,6 @@ export class Runner {
         if (!['queued', 'fixing', 'self_check'].includes(bug.status)) continue;
         if (bug.runKey && activeRunKeys.has(bug.runKey)) continue;
         bug.status = 'interrupted';
-        bug.acceptanceStatus = null;
         bug.reasonCode = 'other';
         bug.reason = '进程重启 · 未找到进行中的 run，已标记中断';
         bug.statusDetail = bug.reason;

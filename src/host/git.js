@@ -656,10 +656,25 @@ export class GitOps {
     if (!currentRes.ok) return { ok: false, message: '读取本地当前分支失败' };
     const current = currentRes.stdout.trim();
     if (current === branch) {
-      // If worktree == index there are no real uncommitted edits (only the stale index left
-      // behind when another worktree advanced the shared branch ref): it is safe to align.
+      // Only align when worktree == index AND that index is exactly an older commit tree (the
+      // stale index left behind when another worktree advanced the shared branch ref). A staged
+      // user edit also has worktree == index, so never reset it blindly.
       const diff = await this._git(repo, ['diff', '--quiet'], { allowFail: true });
       if (!diff.ok) return { ok: false, message: '项目主工作区有未提交改动，未自动切换；请提交或暂存后重试' };
+      const revs = await this._git(repo, ['rev-list', '-20', 'HEAD'], { allowFail: true });
+      let staleIndex = false;
+      if (revs.ok) {
+        for (const rev of revs.stdout.split(/\s+/).filter(Boolean)) {
+          const same = await this._git(repo, ['diff', '--cached', '--quiet', rev], { allowFail: true });
+          if (same.ok) {
+            staleIndex = true;
+            break;
+          }
+        }
+      }
+      if (!staleIndex) {
+        return { ok: false, message: '项目主工作区有已暂存改动，未自动切换；请提交或取消暂存后重试' };
+      }
       const res = await this._git(repo, ['reset', '--hard', 'HEAD'], { allowFail: true });
       return res.ok
         ? { ok: true, message: `本地 playground 已同步到 ${branch}` }

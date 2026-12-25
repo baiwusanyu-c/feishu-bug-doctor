@@ -320,6 +320,8 @@ describe('GitOps worktrees (fake exec, never shells out)', () => {
     const clean = createExec([
       { match: 'rev-parse --abbrev-ref HEAD', stdout: `${branch}\n` },
       { match: 'diff --quiet', stdout: '' },
+      { match: 'rev-list -20 HEAD', stdout: 'abc1234\n' },
+      { match: 'diff --cached --quiet abc1234', stdout: '' },
       { match: 'reset --hard HEAD', stdout: 'HEAD is now at abc1234\n' },
     ]);
     const git = new GitOps({ execFileImpl: clean.exec });
@@ -336,6 +338,18 @@ describe('GitOps worktrees (fake exec, never shells out)', () => {
     expect(refused.ok).toBe(false);
     expect(refused.message).toContain('未提交改动');
     expect(dirty.calls.some((c) => c.args.includes('checkout'))).toBe(false);
+
+    const staged = createExec([
+      { match: 'rev-parse --abbrev-ref HEAD', stdout: `${branch}\n` },
+      { match: 'diff --quiet', stdout: '' },
+      { match: 'rev-list -20 HEAD', stdout: 'abc1234\n' },
+      { match: 'diff --cached --quiet abc1234', fail: true, stderr: '' },
+    ]);
+    const git3 = new GitOps({ execFileImpl: staged.exec });
+    const stagedResult = await git3.syncLocalAcceptance({ project, branch });
+    expect(stagedResult.ok).toBe(false);
+    expect(stagedResult.message).toContain('已暂存');
+    expect(staged.calls.some((c) => c.args.includes('reset'))).toBe(false);
   });
 
   it('cleanupWorktree removes (fallback --force) and prunes; amend commit runs only in worktree', async () => {
