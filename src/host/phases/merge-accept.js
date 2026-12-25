@@ -4,7 +4,15 @@
  * The acceptance branch is `fix/<date>_id_<requirementWorkItemId>` and is NEVER pushed and has
  * no umbrella MR. A merge conflict is aborted and recorded in `mergeSkipped`; the run continues.
  */
-export async function mergeAcceptance({ git, project, requirement, date, bugs = [], runKey = null }) {
+export async function mergeAcceptance({
+  git,
+  project,
+  requirement,
+  date,
+  bugs = [],
+  runKey = null,
+  requireRequirementId = true,
+}) {
   const completed = bugs.filter((b) => b.status === 'completed' && b.branch);
   const candidates = completed.filter((b) => !b.mergeSkipped);
   if (!completed.length) {
@@ -46,7 +54,7 @@ export async function mergeAcceptance({ git, project, requirement, date, bugs = 
         acceptance,
         bugBranch: bug.branch,
         bugId: bug.bugId,
-        requirementId: requirement.workItemId,
+        requirementId: requireRequirementId ? requirement.workItemId : undefined,
       });
       if (result.merged) {
         merged.push(bug.bugId);

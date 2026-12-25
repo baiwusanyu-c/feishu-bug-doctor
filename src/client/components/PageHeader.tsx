@@ -4,6 +4,7 @@ import { useApp } from '../state/AppContext';
 import { useI18n } from '../i18n';
 import { BugDoctorMark } from './BugDoctorMark';
 import { LanguageSwitch } from './LanguageSwitch';
+import { ThemeMenu } from './ThemeMenu';
 
 export interface PageHeaderProps {
   /** The current project shown after the home crumb, or the page name for a top-level page. */
@@ -50,6 +51,7 @@ export function PageHeader({ context, title, subtitle, meta, actions }: PageHead
           {meta ? <div className="meta-line fbd-page-meta">{meta}</div> : null}
         </div>
         <div className="fbd-page-head-actions">
+          <ThemeMenu />
           <LanguageSwitch />
           {actions}
         </div>

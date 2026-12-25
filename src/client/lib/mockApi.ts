@@ -807,6 +807,12 @@ export class MockBugDoctorApi implements BugDoctorApi {
       settings.doctorLogDir = dir;
     }
     if (patch.notifyCard !== undefined) settings.notifyCard = patch.notifyCard;
+    if (patch.requireRequirementId !== undefined) {
+      if (typeof patch.requireRequirementId !== 'boolean') {
+        throw new BugDoctorApiError('invalid_settings', '「提交标题附带需求 ID」开关需要布尔值。');
+      }
+      settings.requireRequirementId = patch.requireRequirementId;
+    }
     settings.savedAt = nowIso();
     this.emit();
     return clone(settings);

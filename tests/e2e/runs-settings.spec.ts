@@ -106,6 +106,74 @@ test.describe('P5 · 运行历史', () => {
   });
 });
 
+test.describe('外观与提交约定', () => {
+  test('theme menu switches light / dark / system; dark mode reaches tokens and glass controls', async ({ page }) => {
+    await gotoApp(page, DEMO_ROUTES.settings);
+    const trigger = page.getByTestId('theme-menu-trigger');
+    await expect(trigger).toContainText('跟随系统');
+    expect(await page.evaluate(() => document.body.hasAttribute('data-ds-dark-theme'))).toBe(false);
+
+    await trigger.click();
+    await page.getByTestId('theme-option-dark').click();
+    await expect(trigger).toContainText('深色');
+    await expect.poll(() => page.evaluate(() => document.body.hasAttribute('data-ds-dark-theme'))).toBe(true);
+    await expect
+      .poll(() =>
+        page.locator('.fbd-root').evaluate((el) => getComputedStyle(el).getPropertyValue('--dsw-alias-bg-base').trim()),
+      )
+      .toBe('#0a111f');
+    await expect
+      .poll(() =>
+        page
+          .locator('.fbd-root')
+          .evaluate((el) => getComputedStyle(el).getPropertyValue('--dsw-alias-label-primary').trim()),
+      )
+      .toBe('#eef5ff');
+
+    // The standalone preview persists the choice to localStorage + the URL, so a reload keeps dark.
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await expect(page.getByTestId('theme-menu-trigger')).toContainText('深色');
+    await expect.poll(() => page.evaluate(() => document.body.hasAttribute('data-ds-dark-theme'))).toBe(true);
+
+    // A GlassSelect's own Tailwind dark text now follows DSH's body palette attribute.
+    await gotoApp(page, DEMO_ROUTES.requirements);
+    const statusSelect = page.getByRole('combobox', { name: '拉单入口状态名' });
+    await expect.poll(() => statusSelect.evaluate((el) => getComputedStyle(el).color)).toBe('rgb(238, 245, 255)');
+    await expect(page.locator('.fbd-status-map [data-slot="select-label"]')).toHaveCount(3);
+
+    await page.getByTestId('theme-menu-trigger').click();
+    await page.getByTestId('theme-option-system').click();
+    await expect(page.getByTestId('theme-menu-trigger')).toContainText('跟随系统');
+    await expect.poll(() => page.evaluate(() => document.body.hasAttribute('data-ds-dark-theme'))).toBe(false);
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await expect.poll(() => page.evaluate(() => document.body.hasAttribute('data-ds-dark-theme'))).toBe(true);
+    await page.emulateMedia({ colorScheme: 'light' });
+    await expect.poll(() => page.evaluate(() => document.body.hasAttribute('data-ds-dark-theme'))).toBe(false);
+  });
+
+  test('the settings switch can turn requirement-id suffixes off and updates the requirements copy', async ({
+    page,
+  }) => {
+    await gotoApp(page, DEMO_ROUTES.settings);
+    const control = page.getByTestId('setting-require-requirement-id');
+    const toggle = control.getByRole('switch', { name: '提交标题附带需求 ID' });
+    await expect(toggle).toBeChecked();
+    await toggle.click();
+    await expect(toggle).not.toBeChecked();
+    await expect(page.getByTestId('settings-save-state')).toContainText('已保存');
+
+    // Stay in the same in-memory app: a page.goto reload would recreate the demo snapshot.
+    await page.evaluate(() => {
+      window.location.hash = '#/projects/proj-panda/requirements';
+    });
+    await expect(page.getByRole('heading', { name: '需求与调度', level: 1 })).toBeVisible();
+    await expect(page.getByText('缺陷按需求拉取；MR/PR 目标分支（开发主分支）在这里设。')).toBeVisible();
+    await expect(
+      page.getByText('缺陷按需求拉取；提交标题的 [需求id]、MR/PR 目标分支（开发主分支）都在这里设。'),
+    ).toHaveCount(0);
+  });
+});
+
 test.describe('P6 · 设置', () => {
   test('shows credential status, verifies Feishu, imports the global token and saves a new token by blur', async ({
     page,

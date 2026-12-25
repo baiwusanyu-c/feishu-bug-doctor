@@ -87,6 +87,7 @@ export const DEMO_SETTINGS: SettingsView = {
   doctorLogDir: '.doctor-log',
   dataDir: 'D:\\dsh-default-workspace\\feishu-bug-doctor',
   notifyCard: true,
+  requireRequirementId: true,
   credentials: CREDENTIALS,
   globalImportAvailable: true,
   codeupOrgHint: '6489c0a1d2963c5649be4bc5',

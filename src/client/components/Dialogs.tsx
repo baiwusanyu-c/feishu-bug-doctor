@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import { CircleAlert, Copy, FolderOpen, FolderPlus, Link2, LoaderCircle, Search } from 'lucide-react';
 import { ActionButton, TextButton } from './ActionButton';
 import { AppInput } from './AppInput';
+import { GlassSelect } from './liquid-glass/glass-select';
 import {
   GlassDialog,
   GlassDialogContent,
@@ -235,11 +236,12 @@ function AddProjectDialog({ prefill, pickDirectory }: { prefill?: string; pickDi
 /* -------------------------------------------------------------- add requirement */
 
 function AddRequirementDialog({ projectId }: { projectId: string }) {
-  const { actions } = useApp();
+  const { state, actions } = useApp();
   const { t } = useI18n();
   const [value, setValue] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const requireRequirementId = state.snapshot?.settings.requireRequirementId !== false;
   const submit = async (): Promise<void> => {
     if (!value.trim() || submitting) return;
     setSubmitting(true);
@@ -259,9 +261,11 @@ function AddRequirementDialog({ projectId }: { projectId: string }) {
       <GlassDialogContent className="fbd-scope fbd-dialog" data-testid="add-requirement-dialog">
         <GlassDialogTitle>{t('添加关联需求')}</GlassDialogTitle>
         <GlassDialogDescription>
-          {t(
-            '粘贴飞书项目需求链接，或直接输入需求 ID。提交标题的 [需求id]、MR/PR 目标分支（开发主分支）都会取自这里。',
-          )}
+          {requireRequirementId
+            ? t(
+                '粘贴飞书项目需求链接，或直接输入需求 ID。提交标题的 [需求id]、MR/PR 目标分支（开发主分支）都会取自这里。',
+              )
+            : t('粘贴飞书项目需求链接，或直接输入需求 ID。MR/PR 目标分支（开发主分支）会取自这里。')}
         </GlassDialogDescription>
         <div className="fbd-dialog-form">
           <div className="fbd-dialog-field">
@@ -551,24 +555,21 @@ function TriggerDialog({ reqId, trigger }: { reqId: string; trigger?: Trigger })
           {t('错过的触发只补最近一次；按需补跑，不重复补历史。时区固定为 Asia/Shanghai。')}
         </GlassDialogDescription>
         <div className="fbd-dialog-form">
-          <div className="fbd-dialog-field">
+          <div className="fbd-dialog-field fbd-dialog-select">
             <label htmlFor="fbd-trigger-kind">{t('规则类型')}</label>
-            <select
-              id="fbd-trigger-kind"
+            <GlassSelect
+              label={t('规则类型')}
+              triggerId="fbd-trigger-kind"
+              triggerTestId="trigger-kind"
               value={state.kind}
-              onChange={(event) => {
-                const next = event.target.value as TriggerKind;
+              options={TRIGGER_KINDS.map((item) => ({ value: item.value, label: t(item.label) }))}
+              onValueChange={(next) => {
+                if (!next) return;
                 const meta = TRIGGER_KINDS.find((item) => item.value === next);
-                dispatch({ type: 'kind', kind: next, expr: meta?.expr ?? '' });
+                dispatch({ type: 'kind', kind: next as TriggerKind, expr: meta?.expr ?? '' });
               }}
-              data-testid="trigger-kind"
-            >
-              {TRIGGER_KINDS.map((item) => (
-                <option key={item.value} value={item.value}>
-                  {t(item.label)}
-                </option>
-              ))}
-            </select>
+              className="!w-full"
+            />
           </div>
           {isCustom ? (
             <div className="fbd-dialog-field">

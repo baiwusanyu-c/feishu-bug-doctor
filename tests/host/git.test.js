@@ -101,6 +101,47 @@ describe('commit message validation & amend fallback', () => {
   });
 });
 
+describe('requirement-id suffix toggle', () => {
+  const trailer = CO_AUTHOR_TRAILER;
+
+  it('accepts a plain fix(<scope>): subject only when requireRequirementId is off', () => {
+    const body = `修复说明\n\n${trailer}`;
+    const plain = 'fix(report): 修复表格分页错位';
+    expect(validateCommitMessage({ subject: plain, body, requirementId: '712374811' }).ok).toBe(false);
+    const off = validateCommitMessage({
+      subject: plain,
+      body,
+      requirementId: '712374811',
+      requireRequirementId: false,
+    });
+    expect(off.ok).toBe(true);
+    expect(off).toMatchObject({ subjectOk: true, trailerOk: true, requirementIdOk: true, problems: [] });
+    expect(validateCommitMessage({ subject: plain, body: 'no trailer', requireRequirementId: false }).ok).toBe(false);
+    expect(validateCommitMessage({ subject: 'feat(report): x', body, requireRequirementId: false }).ok).toBe(false);
+  });
+
+  it('does not append or replace the requirement-id suffix while the toggle is off', () => {
+    const fixed = normalizeCommitMessage({
+      subject: '修复了一些问题',
+      body: '',
+      requirementId: '712374811',
+      bugId: '8001',
+      requireRequirementId: false,
+    });
+    expect(fixed.subject).toBe('fix(bug): 修复了一些问题');
+    expect(fixed.body.endsWith(trailer)).toBe(true);
+    expect(validateCommitMessage({ ...fixed, requirementId: '712374811', requireRequirementId: false }).ok).toBe(true);
+
+    const kept = normalizeCommitMessage({
+      subject: 'fix(ui): 修复表格[700000000]',
+      body: `说明\n\n${trailer}`,
+      requirementId: '712374811',
+      requireRequirementId: false,
+    });
+    expect(kept.subject).toBe('fix(ui): 修复表格[700000000]');
+  });
+});
+
 describe('GitOps probe', () => {
   it('parses toplevel, remote URL, default branch, branches, and routes the platform', async () => {
     const repoDir = await makeTempDir('fbd-git-');

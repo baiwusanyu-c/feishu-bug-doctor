@@ -36,6 +36,7 @@ export function createEmptyState({ config = DEFAULT_CONFIG, now = new Date() } =
       concurrency: config.concurrency ?? DEFAULT_CONFIG.concurrency,
       selfCheckMaxRounds: config.selfCheckMaxRounds ?? DEFAULT_CONFIG.selfCheckMaxRounds,
       doctorLogDir: config.doctorLogDir ?? DEFAULT_CONFIG.doctorLogDir,
+      requireRequirementId: config.requireRequirementId !== false,
       notifyCard: true,
       savedAt: null,
     },
@@ -73,6 +74,7 @@ export function normalizeState(raw, { config = DEFAULT_CONFIG, now = new Date() 
     doctorLogDir: isValidDoctorLogDir(settings.doctorLogDir)
       ? settings.doctorLogDir
       : (config.doctorLogDir ?? base.settings.doctorLogDir),
+    requireRequirementId: settings.requireRequirementId !== false,
     notifyCard: settings.notifyCard !== false,
     savedAt: typeof settings.savedAt === 'string' ? settings.savedAt : null,
   };

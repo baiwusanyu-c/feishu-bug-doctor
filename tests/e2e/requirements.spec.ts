@@ -115,7 +115,11 @@ test.describe('P2 · 需求与调度', () => {
     const card = page.getByTestId('requirement-card-712374811');
     await card.getByRole('button', { name: /添加触发规则/ }).click();
     await expect(page.getByTestId('trigger-dialog')).toBeVisible();
-    await page.getByTestId('trigger-kind').selectOption('weekly');
+    const kindSelect = page.getByRole('combobox', { name: '规则类型' });
+    await expect(kindSelect).toContainText('每天 01:00（cron）');
+    await expect(page.getByTestId('trigger-dialog').locator('select')).toHaveCount(0);
+    await kindSelect.click();
+    await page.getByRole('option', { name: /每周二、四 01:00/ }).click();
     await page.getByTestId('save-trigger').click();
     await expect(page.getByTestId('trigger-dialog')).toHaveCount(0);
     await expect(card.locator('[data-testid^="trigger-row-"]')).toHaveCount(4);
@@ -169,7 +173,7 @@ test.describe('P2 · 需求与调度', () => {
     await page.getByRole('menuitem', { name: '编辑规则' }).click();
     await expect(page.getByTestId('trigger-dialog')).toBeVisible();
     await page.waitForTimeout(300);
-    await expect(page.getByTestId('trigger-kind')).not.toHaveValue('');
+    await expect(page.getByRole('combobox', { name: '规则类型' })).toContainText('每周一 09:00（cron）');
     const sizeOf = (locator: ReturnType<typeof page.getByTestId>) =>
       locator.evaluate((el) => ({ w: (el as HTMLElement).offsetWidth, h: (el as HTMLElement).offsetHeight }));
     const cancelSize = await sizeOf(page.getByTestId('cancel-trigger'));

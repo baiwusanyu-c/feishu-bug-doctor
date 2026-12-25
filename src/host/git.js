@@ -610,7 +610,11 @@ export class GitOps {
    */
   async mergeIntoAcceptance({ project, acceptance, bugBranch, bugId, requirementId }) {
     this.assertWorktreeCwd(acceptance.worktree, project);
-    const subject = `merge(acceptance): 合入 fix/bug-${bugId}[${requirementId}]`;
+    const suffix =
+      requirementId === undefined || requirementId === null || String(requirementId).trim() === ''
+        ? ''
+        : `[${String(requirementId).trim()}]`;
+    const subject = `merge(acceptance): 合入 fix/bug-${bugId}${suffix}`;
     const trailer = 'Co-Authored-By: Claude Opus 4.7 <noreply@anthropic.com>';
     const res = await this._git(acceptance.worktree, ['merge', '--no-ff', bugBranch, '-m', subject, '-m', trailer], {
       allowFail: true,

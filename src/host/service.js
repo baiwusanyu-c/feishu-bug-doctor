@@ -308,6 +308,7 @@ export class BugDoctorService {
       doctorLogDir: state.settings.doctorLogDir,
       dataDir: this.config.dataDir,
       notifyCard: state.settings.notifyCard !== false,
+      requireRequirementId: state.settings.requireRequirementId !== false,
       credentials,
       globalImportAvailable,
       codeupOrgHint: firstYunxiao?.orgId ?? null,
@@ -359,6 +360,7 @@ export class BugDoctorService {
           selfCheckMaxRounds: this.config.selfCheckMaxRounds,
           doctorLogDir: this.config.doctorLogDir,
           notifyCard: true,
+          requireRequirementId: this.config.requireRequirementId !== false,
           savedAt: null,
         },
         credentialMeta: null,
@@ -1379,6 +1381,12 @@ export class BugDoctorService {
       next.doctorLogDir = dir;
     }
     if (inp.notifyCard !== undefined) next.notifyCard = Boolean(inp.notifyCard);
+    if (inp.requireRequirementId !== undefined) {
+      if (typeof inp.requireRequirementId !== 'boolean') {
+        throw new BugDoctorError('invalid_settings', '「提交标题附带需求 ID」开关需要布尔值。');
+      }
+      next.requireRequirementId = inp.requireRequirementId;
+    }
     const now = this.now().toISOString();
     await this.registry.mutate((state) => {
       state.settings = { ...state.settings, ...next, savedAt: now };

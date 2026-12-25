@@ -50,6 +50,19 @@ describe('validateCommitSeries — 云效提交者邮箱与需求 ID', () => {
     expect(result.problems.join('\n')).toContain('[7195097519]');
   });
 
+  it('skips the requirement-id suffix check when the setting is off (email checks stay on)', () => {
+    const plain = [{ ...validCommit, subject: 'fix(settings): 归档任务' }];
+    expect(validateCommitSeries(plain, { requirementId: '7195097519', email, requireRequirementId: false }).ok).toBe(
+      true,
+    );
+    const badEmail = validateCommitSeries(
+      [{ ...validCommit, subject: 'fix(settings): 归档任务', authorEmail: 'BUG_DOCTOR' }],
+      { requirementId: '7195097519', email, requireRequirementId: false },
+    );
+    expect(badEmail.ok).toBe(false);
+    expect(badEmail.problems.join('\n')).toContain('作者邮箱不是项目配置的');
+  });
+
   it('returns ok for an empty list (no commits to push yet — other gates handle that)', () => {
     expect(validateCommitSeries([], { requirementId: '7195097519', email }).ok).toBe(true);
   });

@@ -89,6 +89,14 @@ The interface supports **简体中文** and **English**. In DSH, use the languag
 
 In the standalone preview (`pnpm dev`), use the same language button or open `/?lang=en` or `/?lang=zh`. The preview remembers the choice in local storage.
 
+## Appearance and theme
+
+The UI supports **light / dark / system** using DSH's shared theme preference (**Settings → General → Appearance**). Bug doctor's header theme menu updates the same preference; the standalone preview accepts `/?theme=light|dark|system` or the same menu.
+
+Read [DESIGN.md](DESIGN.md) before changing colors, and edit the semantic tokens in `src/client/styles/artideck-tokens.css`; do not hard-code colors in components.
+
+**Requirement IDs in commit titles** is on by default and can be turned off in **Settings → Treatment defaults**. When off, fix commits and acceptance merge commits no longer require or append the `[requirement id]` suffix; the subject format stays `fix(<scope>): <description>` (with the `Co-Authored-By` trailer).
+
 ## Limits
 
 - The acceptance branch is local only. Bug doctor never pushes it or creates a roll-up MR, and it does not merge individual bug MR/PRs.

@@ -365,11 +365,17 @@ function makeLayer() {
   return canvas
 }
 
-function themeOf(el: HTMLElement): GlassThemeName {
-  // The nearest data-theme wins; otherwise a Tailwind/shadcn-style class="dark" on <html>.
+export function glassThemeOf(el: HTMLElement): GlassThemeName {
+  // The nearest data-theme wins. Storybook frames set it locally; otherwise DSH's own palette
+  // attribute on <body> is authoritative (DSH never writes class="dark" or data-theme).
   const scoped = el.closest('[data-theme]')?.getAttribute('data-theme')
   if (scoped) return scoped === 'dark' ? 'dark' : 'light'
-  return document.documentElement.classList.contains('dark') ? 'dark' : 'light'
+  const root = document.documentElement
+  if (root.classList.contains('dark')) return 'dark'
+  const explicit = root.dataset.theme ?? root.dataset.appearance
+  if (explicit === 'dark') return 'dark'
+  if (explicit === 'light') return 'light'
+  return document.body.hasAttribute('data-ds-dark-theme') ? 'dark' : 'light'
 }
 
 function setVec3(u: Vec3, hex: string) {
@@ -502,7 +508,7 @@ async function createRuntime() {
   }
   new MutationObserver(themeChanged).observe(document.documentElement, {
     attributes: true,
-    attributeFilter: ['data-theme'],
+    attributeFilter: ['data-theme', 'data-appearance', 'data-ds-dark-theme'],
     subtree: true,
   })
   // class="dark" is only watched on <html> (a subtree class watch would fire on every re-render).
@@ -648,7 +654,7 @@ async function createRuntime() {
       moving = stepSpring(l.glow, target, held ? { omega: (2 * Math.PI) / Math.max(LIGHT.rise, 0.01), zeta: Math.min(1, Math.max(0.05, 1 - LIGHT.riseBounce)) } : { omega: (2 * Math.PI) / Math.max(LIGHT.fade, 0.01), zeta: 1 }, dt)
     }
     const shine = Math.min(1, Math.max(0, l.glow.x))
-    const strength = themeOf(v.canvas) === 'dark' ? LIGHT.strengthDark : LIGHT.strength
+    const strength = glassThemeOf(v.canvas) === 'dark' ? LIGHT.strengthDark : LIGHT.strength
     const span = Math.min(Math.max(LIGHT.sizeMin, LIGHT.sizeMax), Math.max(LIGHT.sizeMin, LIGHT.size * 2 * Math.max(v.lensHx, v.lensHy) * spec.unit))
     const next = shine > 0 ? [l.x / spec.unit, l.y / spec.unit, span / spec.unit, shine * Math.min(1, Math.max(0, strength))] : [0, 0, 1, 0]
     const changed = next[0] !== u[0] || next[1] !== u[1] || next[2] !== u[2] || next[3] !== u[3]
@@ -732,7 +738,7 @@ async function createRuntime() {
     const t0 = performance.now()
     const spec = v.spec()
     resizeLayers(v, spec)
-    const theme = themeOf(v.canvas)
+    const theme = glassThemeOf(v.canvas)
     const tokens = glassTokens[theme]
 
     const bg = v.bgCanvas.getContext('2d')!

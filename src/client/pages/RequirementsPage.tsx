@@ -274,6 +274,7 @@ export function RequirementsPage({ projectId }: { projectId: string }) {
   const requirements = snapshot.requirements.filter((r) => r.projectId === project.id);
   const fetchingRemote = Boolean(state.busy[`import-remote:${project.id}`]);
   const submitting = Boolean(state.busy[`import-req:${project.id}`]) || form.submitting;
+  const requireRequirementId = snapshot.settings.requireRequirementId !== false;
 
   const submit = async (): Promise<void> => {
     const value = form.value.trim();
@@ -360,7 +361,11 @@ export function RequirementsPage({ projectId }: { projectId: string }) {
               · {requirements.length}
             </span>
           </div>
-          <p>{t('缺陷按需求拉取；提交标题的 [需求id]、MR/PR 目标分支（开发主分支）都在这里设。')}</p>
+          <p>
+            {requireRequirementId
+              ? t('缺陷按需求拉取；提交标题的 [需求id]、MR/PR 目标分支（开发主分支）都在这里设。')
+              : t('缺陷按需求拉取；MR/PR 目标分支（开发主分支）在这里设。')}
+          </p>
         </div>
         <button
           type="button"

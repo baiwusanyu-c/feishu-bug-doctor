@@ -89,6 +89,14 @@ Bug 医生已发布到 npm：[`feishu-bug-doctor`](https://www.npmjs.com/package
 
 独立预览（`pnpm dev`）里也能用同一个按钮，或在地址中加 `/?lang=en`、`/?lang=zh`。预览会把选择记在浏览器本地存储里。
 
+## 外观与主题
+
+界面支持 **浅色 / 深色 / 跟随系统**，使用 DSH 自身的主题偏好（**设置 → 通用 → 外观**）。Bug 医生页头的主题菜单会同步修改这个偏好；独立预览可用 `/?theme=light|dark|system` 或同一菜单。
+
+改色前请先读 [DESIGN.md](DESIGN.md)，并修改 `src/client/styles/artideck-tokens.css` 的语义 token；不要在组件里写死色值。
+
+**提交标题附带需求 ID** 默认开启，可在 **设置 → 诊治默认值** 关闭。关闭后，修复提交和验收合并提交都不再要求、也不会补 `[需求id]` 后缀；提交格式仍是 `fix(<scope>): <描述>`（并保留 `Co-Authored-By` 尾注）。
+
 ## 边界
 
 - 验收分支只存在于本地。Bug 医生不会推送它，也不会创建汇总 MR；单个 bug 的 MR/PR 同样要你手动合并。

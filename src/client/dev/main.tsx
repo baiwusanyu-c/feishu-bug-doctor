@@ -1,6 +1,7 @@
 import { StrictMode, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BugDoctorApp } from '../App';
+import { resolveAppearance, type AppearancePreference } from '../appearance';
 import { translate, type UiLocale } from '../i18n';
 import { MockBugDoctorApi } from '../lib/mockApi';
 import { createDemoSnapshot } from '../lib/fixtures';
@@ -10,6 +11,7 @@ import '../styles/styles.css';
 import './dev.css';
 
 const LOCALE_STORAGE_KEY = 'feishuBugDoctor.locale';
+const APPEARANCE_STORAGE_KEY = 'feishuBugDoctor.appearance';
 
 function initialLocale(): UiLocale {
   const query = new URLSearchParams(window.location.search).get('lang');
@@ -21,6 +23,22 @@ function initialLocale(): UiLocale {
     // Storage can be disabled in privacy modes; the preview still works without persistence.
   }
   return 'zh';
+}
+
+function initialAppearance(): AppearancePreference {
+  const query = new URLSearchParams(window.location.search).get('theme');
+  if (query === 'light' || query === 'dark' || query === 'system') return query;
+  try {
+    const stored = window.localStorage.getItem(APPEARANCE_STORAGE_KEY);
+    if (stored === 'light' || stored === 'dark' || stored === 'system') return stored;
+  } catch {
+    // Storage can be disabled in privacy modes; the preview still works without persistence.
+  }
+  return 'system';
+}
+
+function systemPrefersDark(): boolean {
+  return window.matchMedia('(prefers-color-scheme: dark)').matches;
 }
 
 /**
@@ -84,6 +102,22 @@ async function devPickDirectory(): Promise<string | null> {
 
 function DevApp() {
   const [locale, setLocale] = useState<UiLocale>(initialLocale);
+  const [appearancePreference, setAppearancePreference] = useState<AppearancePreference>(initialAppearance);
+  const [systemDark, setSystemDark] = useState(systemPrefersDark);
+  const appearanceScheme = resolveAppearance(appearancePreference, systemDark);
+  useEffect(() => {
+    const media = window.matchMedia('(prefers-color-scheme: dark)');
+    const onChange = (): void => setSystemDark(media.matches);
+    onChange();
+    media.addEventListener('change', onChange);
+    return () => media.removeEventListener('change', onChange);
+  }, []);
+  useEffect(() => {
+    // The standalone preview mirrors what DSH's theme presenter does in production: the
+    // palette attribute lives on <body>, never only on the plugin root.
+    document.body.toggleAttribute('data-ds-dark-theme', appearanceScheme === 'dark');
+    document.documentElement.style.colorScheme = appearanceScheme;
+  }, [appearanceScheme]);
   useEffect(() => {
     document.documentElement.lang = locale === 'zh' ? 'zh-CN' : 'en';
     document.title = translate(locale, 'Bug 医生') + ' · feishu-bug-doctor';
@@ -98,6 +132,18 @@ function DevApp() {
       // See initialLocale.
     }
   }, [locale]);
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(APPEARANCE_STORAGE_KEY, appearancePreference);
+    } catch {
+      // See initialAppearance.
+    }
+    const url = new URL(window.location.href);
+    if (url.searchParams.get('theme') !== appearancePreference) {
+      url.searchParams.set('theme', appearancePreference);
+      window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`);
+    }
+  }, [appearancePreference]);
   return (
     <BugDoctorApp
       api={api}
@@ -107,6 +153,11 @@ function DevApp() {
       pickDirectory={devPickDirectory}
       locale={locale}
       onLocaleChange={setLocale}
+      appearance={{
+        preference: appearancePreference,
+        scheme: appearanceScheme,
+        setPreference: setAppearancePreference,
+      }}
     />
   );
 }

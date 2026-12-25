@@ -40,6 +40,7 @@ describe('packaging identity', () => {
       '@deepseek-ai/dsh-client-ui-sidebar',
       '@deepseek-ai/dsh-client-ui-workspace',
       '@deepseek-ai/dsh-client-locale',
+      '@deepseek-ai/dsh-client-ui-theme',
     ]);
     expect(pkg.main).toBe('index.js');
     expect(pkg.exports['.']).toBe('./index.js');

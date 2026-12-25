@@ -532,6 +532,7 @@ export class Runner {
         date: run.date,
         bugs: completed,
         runKey,
+        requireRequirementId: this._settings().requireRequirementId !== false,
       });
     } catch (error) {
       merge = {
@@ -963,6 +964,7 @@ export class Runner {
         feedback: item.feedback ?? null,
         note: item.note ?? null,
         attachments,
+        requireRequirementId: this._settings().requireRequirementId !== false,
         ...(commitIdentity?.email ? { commitName: commitIdentity.name ?? '', commitEmail: commitIdentity.email } : {}),
       });
       await this._patchBug(bugKey, (b) => {
@@ -1138,14 +1140,21 @@ export class Runner {
         });
         return;
       }
+      const requireRequirementId = this._settings().requireRequirementId !== false;
       let finalInfo = info;
-      let validation = validateCommitMessage({ subject: info.subject, body: info.body, requirementId: req.workItemId });
+      let validation = validateCommitMessage({
+        subject: info.subject,
+        body: info.body,
+        requirementId: requireRequirementId ? req.workItemId : undefined,
+        requireRequirementId,
+      });
       if (!validation.ok) {
         const normalized = normalizeCommitMessage({
           subject: info.subject,
           body: info.body,
           requirementId: req.workItemId,
           bugId,
+          requireRequirementId,
         });
         try {
           await this.git.amendCommit({
@@ -1168,7 +1177,8 @@ export class Runner {
         validation = validateCommitMessage({
           subject: finalInfo.subject,
           body: finalInfo.body,
-          requirementId: req.workItemId,
+          requirementId: requireRequirementId ? req.workItemId : undefined,
+          requireRequirementId,
         });
         if (!validation.ok) {
           await this._finishBugNotCompleted(runKey, req, project, bugKey, {
@@ -1209,6 +1219,7 @@ export class Runner {
         const series = validateCommitSeries(commits, {
           requirementId: req.workItemId,
           email: commitIdentity.email,
+          requireRequirementId,
         });
         if (!series.ok) {
           await this._finishBugNotCompleted(runKey, req, project, bugKey, {
@@ -1233,7 +1244,9 @@ export class Runner {
             makePhase({
               ...this._phaseInput(
                 '提交身份校验通过',
-                `${commitIdentity.email} · ${commits.length} 个提交均携带需求 ID [${req.workItemId}]`,
+                `${commitIdentity.email} · ${commits.length} 个提交${
+                  requireRequirementId ? `均携带需求 ID [${req.workItemId}]` : '（未要求需求 ID 后缀）'
+                }`,
                 'ok',
               ),
             }),

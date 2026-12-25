@@ -30,6 +30,7 @@ describe('BugDoctorService — empty state & settings', () => {
       doctorLogDir: '.doctor-log',
       dataDir: h.dataDir,
       notifyCard: true,
+      requireRequirementId: true,
     });
     expect(Object.keys(snap.settings.credentials).sort()).toEqual(
       ['codeupPat', 'feishuBotSecret', 'feishuBotWebhook', 'feishuMcpToken', 'githubPat'].sort(),
@@ -64,6 +65,7 @@ describe('BugDoctorService — empty state & settings', () => {
       { doctorLogDir: '../evil' },
       { doctorLogDir: 'a/b' },
       { doctorLogDir: '' },
+      { requireRequirementId: 'false' },
     ]) {
       await expect(h.service.setSettings(bad)).rejects.toMatchObject({ code: 'invalid_settings' });
     }
@@ -72,12 +74,14 @@ describe('BugDoctorService — empty state & settings', () => {
       selfCheckMaxRounds: 2,
       doctorLogDir: '.doctor-log-custom',
       notifyCard: false,
+      requireRequirementId: false,
     });
     expect(updated).toMatchObject({
       concurrency: 3,
       selfCheckMaxRounds: 2,
       doctorLogDir: '.doctor-log-custom',
       notifyCard: false,
+      requireRequirementId: false,
     });
     expect(updated.savedAt).toBeTruthy();
     // persisted across a reload
@@ -87,6 +91,7 @@ describe('BugDoctorService — empty state & settings', () => {
       selfCheckMaxRounds: 2,
       doctorLogDir: '.doctor-log-custom',
       notifyCard: false,
+      requireRequirementId: false,
     });
     expect((await h.service.getSettings()).concurrency).toBe(3);
   });

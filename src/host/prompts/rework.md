@@ -33,7 +33,8 @@
 3. 如项目有 `.trellis/`：延续/新建 Trellis 任务记录（`trellis-start` 对应流程），完成后归档；没有则按简化流程。
 4. 自检：派独立自检子代理按七项清单（下面）只评不改 → 主会话修复 → 重检，最多 {{selfCheckMaxRounds}} 轮。
 5. **追加提交**（不要 amend 上一轮的提交）：
-   - 标题：`fix(<scope>): <描述>[{{requirementId}}]`
+   - 标题：`{{commitSubjectFormat}}`
+   {{requirementIdCommitRule}}
    - 正文最后一行：`Co-Authored-By: Claude Opus 4.7 <noreply@anthropic.com>`
    - 作者与提交者邮箱必须是 **{{commitEmail}}**（`{{commitIdentity}}`）；不要用 `--author` / `-c user.email` 改成其他地址或 `BUG_DOCTOR`。
 6. 完成后**必须调用 `doctor_report`** 回传结论；若仍无法完成，以 `not_completed` + `reason_code`/`reason` 收尾。

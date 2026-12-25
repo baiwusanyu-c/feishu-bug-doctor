@@ -53,4 +53,17 @@ describe('fix-bug prompt: 已修复/无法复现时的硬约束', () => {
     expect(withIdentity).not.toContain('{{commitEmail}}');
     expect(withIdentity).not.toContain('{{commitIdentity}}');
   });
+
+  it('关闭 requireRequirementId 后，首次修复与返工提示词都不再要求 [需求id] 后缀', () => {
+    const off = buildFixPrompt({ ...baseInput, mode: 'first-fix', requireRequirementId: false });
+    expect(off).toContain('fix(<scope>): <描述>');
+    expect(off).toContain('不要给提交标题追加 [需求id] 后缀');
+    expect(off).not.toContain('紧跟标题末尾、无空格');
+    expect(off).not.toContain('[7195097519]`，例如');
+    expect(off).not.toContain('{{');
+    const reworkOff = buildFixPrompt({ ...baseInput, mode: 'rework', requireRequirementId: false });
+    expect(reworkOff).toContain('标题：`fix(<scope>): <描述>`');
+    expect(reworkOff).not.toContain('标题：`fix(<scope>): <描述>[7195097519]`');
+    expect(reworkOff).not.toContain('{{');
+  });
 });

@@ -1,6 +1,7 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { Stethoscope } from 'lucide-react';
 import { BugDoctorApp } from './App';
+import type { AppearancePreference, AppearanceState } from './appearance';
 import { createHttpBugDoctorApi } from './api';
 import { createDirectoryPicker, desktopDirectoryPicker, type PickDirectory } from './directory-picker';
 import { dictionaries, normalizeUiLocale, type Translate } from './i18n';
@@ -55,7 +56,13 @@ function BugDoctorTrailing({ wide = true }: { wide?: boolean; active?: boolean }
   );
 }
 
-export const inject = ['slots', 'locale', 'uiWorkspace'];
+export const inject = ['slots', 'locale', 'uiWorkspace', 'theme'];
+
+/** The slice of DSH's ThemeSnapshot that the plugin consumes. */
+interface ThemeSnapshotLike {
+  preference: string;
+  active: { colorScheme: 'light' | 'dark' };
+}
 
 interface ClientContext {
   effect(callback: () => (() => void) | void, label?: string): void;
@@ -70,6 +77,12 @@ interface ClientContext {
     subscribe(listener: () => void): () => void;
     setLocale(id: string): void;
   };
+  /** DSH's shared theme preference owner (light / dark / system). */
+  theme: {
+    getTheme(): ThemeSnapshotLike;
+    setTheme(id: string): void;
+  };
+  on(event: 'theme/change', listener: (snapshot: ThemeSnapshotLike) => void): () => void;
   /** Built-in workspace UI service from @deepseek-ai/dsh-client-ui-workspace. */
   uiWorkspace: {
     pickDirectory(): Promise<string | null>;
@@ -81,6 +94,23 @@ export function apply(ctx: ClientContext): void {
   const getLocaleSnapshot = () => ctx.locale.getSnapshot();
   ctx.effect(() => ctx.locale.register(NS, dictionaries), 'feishu-bug-doctor: dictionaries');
   const t = ctx.locale.bind(NS);
+  // The same shared preference DSH Settings → General → Appearance owns; subscribing to its
+  // change event also carries `system` flips from prefers-color-scheme into the plugin page.
+  const appearanceListeners = new Set<() => void>();
+  const subscribeAppearance = (onChange: () => void): (() => void) => {
+    appearanceListeners.add(onChange);
+    return () => {
+      appearanceListeners.delete(onChange);
+    };
+  };
+  const getAppearanceSnapshot = () => ctx.theme.getTheme();
+  ctx.effect(
+    () =>
+      ctx.on('theme/change', () => {
+        for (const listener of appearanceListeners) listener();
+      }),
+    'feishu-bug-doctor: theme',
+  );
   // Same chooser as DSH's own "Add workspace": the Electron preload bridge when the local
   // Desktop surface exposes it, otherwise the Host-native picker through uiWorkspace.
   const pickDirectory: PickDirectory = createDirectoryPicker(
@@ -135,6 +165,12 @@ export function apply(ctx: ClientContext): void {
       },
       function BugDoctorPage() {
         const locale = useSyncExternalStore(subscribeLocale, getLocaleSnapshot, getLocaleSnapshot);
+        const theme = useSyncExternalStore(subscribeAppearance, getAppearanceSnapshot, getAppearanceSnapshot);
+        const appearance: AppearanceState = {
+          preference: theme.preference,
+          scheme: theme.active.colorScheme,
+          setPreference: (next: AppearancePreference) => ctx.theme.setTheme(next),
+        };
         return (
           <BugDoctorApp
             api={api}
@@ -142,6 +178,7 @@ export function apply(ctx: ClientContext): void {
             locale={normalizeUiLocale(locale.active)}
             translate={translate}
             onLocaleChange={(next) => ctx.locale.setLocale(next)}
+            appearance={appearance}
           />
         );
       },

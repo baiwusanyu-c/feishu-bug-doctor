@@ -90,14 +90,26 @@ export function buildFixPrompt({
   attachments = [],
   commitName = '',
   commitEmail = '',
+  requireRequirementId = true,
 } = {}) {
   const isRework = mode === 'rework' || mode === 'manual-rework';
   const commitIdentity = commitEmail ? `${commitName || commitEmail.split('@')[0]} <${commitEmail}>` : '';
+  const requirementId = requirement?.workItemId ?? '';
+  const commitSubjectFormat =
+    requireRequirementId && requirementId ? `fix(<scope>): <描述>[${requirementId}]` : 'fix(<scope>): <描述>';
+  const commitSubjectExample =
+    requireRequirementId && requirementId
+      ? `fix(report): 修复表格分页错位[${requirementId}]`
+      : 'fix(report): 修复表格分页错位';
+  const requirementIdCommitRule =
+    requireRequirementId && requirementId
+      ? `- 需求 ID 必须是 **${requirementId}**，紧跟标题末尾、无空格。`
+      : '- 已关闭「提交标题附带需求 ID」：不要给提交标题追加 [需求id] 后缀。';
   const vars = {
     bugId: bug?.bugId ?? '',
     bugTitle: bug?.title ?? '',
     bugUrl: bug?.url ?? defect?.url ?? '',
-    requirementId: requirement?.workItemId ?? '',
+    requirementId,
     requirementTitle: requirement?.title ?? '',
     projectPath: project?.path ?? '',
     worktree: worktree ?? bug?.worktree ?? '',
@@ -114,6 +126,9 @@ export function buildFixPrompt({
     commitName: commitName || (commitEmail ? commitEmail.split('@')[0] : ''),
     commitEmail: commitEmail || '',
     commitIdentity,
+    commitSubjectFormat,
+    commitSubjectExample,
+    requirementIdCommitRule,
   };
   const template = loadTemplate(isRework ? 'rework.md' : 'fix-bug.md');
   return renderTemplate(template, vars);

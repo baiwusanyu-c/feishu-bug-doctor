@@ -20,6 +20,7 @@ import { ActionButton, TextButton } from '../components/ActionButton';
 import { Chip } from '../components/Chip';
 import { AppInput } from '../components/AppInput';
 import { PageHeader } from '../components/PageHeader';
+import { Switch } from '../components/liquid-glass/controls/Switch';
 import { useApp } from '../state/AppContext';
 import { useI18n, type Translate } from '../i18n';
 import type { MessageKey } from '../i18n/messages';
@@ -779,6 +780,18 @@ export function SettingsPage() {
                 onSave={(value) => actions.setSettings({ doctorLogDir: value })}
               />
               <SettingTextField label={t('数据目录')} value={settings.dataDir} readOnly testId="settings-data-dir" />
+            </div>
+            <div className="fbd-default-toggle" data-testid="setting-require-requirement-id">
+              <Switch
+                label={t('提交标题附带需求 ID')}
+                description={t('关闭后，修复提交和验收合并提交都不再追加 [需求id] 后缀。')}
+                size="sm"
+                checked={settings.requireRequirementId !== false}
+                disabled={busySettings}
+                onChange={(next) => {
+                  void actions.setSettings({ requireRequirementId: next });
+                }}
+              />
             </div>
             <div className="foot-line" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
               <span className="field-note" style={{ margin: 0 }}>

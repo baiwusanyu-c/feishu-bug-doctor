@@ -1,31 +1,38 @@
 /**
  * Stage 3 — commit message validation and amend fallback (FR-632/633).
  *
- * Required subject: `fix(<scope>): <描述>[<requirementId>]` (requirement id >= 6 digits)
+ * Required subject (default): `fix(<scope>): <描述>[<requirementId>]` (requirement id >= 6 digits).
+ * When the `requireRequirementId` setting is off, `fix(<scope>): <描述>` is enough.
  * Required trailer somewhere in the body: `Co-Authored-By: Claude Opus 4.7 <noreply@anthropic.com>`
  *
  * The runner only ever calls `git commit --amend` inside the bug worktree; the original message
- * is preserved, and the requirement id / trailer are appended when missing.
+ * is preserved, and (unless the setting is off) the requirement id / trailer are appended when missing.
  */
 export const CO_AUTHOR_TRAILER = 'Co-Authored-By: Claude Opus 4.7 <noreply@anthropic.com>';
 export const COMMIT_SUBJECT_RE = /^fix\([^)]+\): .+\[\d{6,}\]$/;
+export const COMMIT_SUBJECT_BASE_RE = /^fix\([^)]+\): .+$/;
 export const CO_AUTHOR_RE = /Co-Authored-By:\s*Claude Opus 4\.7\s*<noreply@anthropic\.com>/;
 
 /**
- * @param {{subject?:string, body?:string, requirementId?:string}} input
+ * @param {{subject?:string, body?:string, requirementId?:string, requireRequirementId?:boolean}} input
  * @returns {{ok:boolean, subjectOk:boolean, trailerOk:boolean, requirementIdOk:boolean, problems:string[]}}
  */
-export function validateCommitMessage({ subject, body, requirementId } = {}) {
+export function validateCommitMessage({ subject, body, requirementId, requireRequirementId = true } = {}) {
   const s = String(subject ?? '').trim();
   const b = String(body ?? '');
-  const subjectOk = COMMIT_SUBJECT_RE.test(s);
+  const subjectOk = requireRequirementId ? COMMIT_SUBJECT_RE.test(s) : COMMIT_SUBJECT_BASE_RE.test(s);
   const trailerOk = CO_AUTHOR_RE.test(b);
   const reqOk =
-    requirementId === undefined || requirementId === null || requirementId === ''
+    !requireRequirementId || requirementId === undefined || requirementId === null || requirementId === ''
       ? true
       : s.endsWith(`[${requirementId}]`);
   const problems = [];
-  if (!subjectOk) problems.push('提交标题不符合 fix(<scope>): <描述>[<需求id>] 格式');
+  if (!subjectOk)
+    problems.push(
+      requireRequirementId
+        ? '提交标题不符合 fix(<scope>): <描述>[<需求id>] 格式'
+        : '提交标题不符合 fix(<scope>): <描述> 格式',
+    );
   else if (!reqOk) problems.push(`提交标题末尾不是需求 ID [${requirementId}]`);
   if (!trailerOk) problems.push('提交信息缺少 Co-Authored-By 尾注');
   return { ok: subjectOk && trailerOk && reqOk, subjectOk, trailerOk, requirementIdOk: reqOk, problems };
@@ -35,7 +42,7 @@ export function validateCommitMessage({ subject, body, requirementId } = {}) {
  * Build a compliant subject/body from a non-compliant one (used for `--amend` fallback).
  * Original wording is kept; only the prefix / trailing requirement id / trailer are adjusted.
  */
-export function normalizeCommitMessage({ subject, body, requirementId, bugId } = {}) {
+export function normalizeCommitMessage({ subject, body, requirementId, bugId, requireRequirementId = true } = {}) {
   let nextSubject = String(subject ?? '')
     .trim()
     .replace(/\s+/g, ' ');
@@ -48,7 +55,7 @@ export function normalizeCommitMessage({ subject, body, requirementId, bugId } =
     base = `fix(bug): ${base}`;
   }
   base = base.replace(/^fix\(([^)]+)\):\s*/, 'fix($1): ');
-  if (requirementId !== undefined && requirementId !== null && String(requirementId).trim()) {
+  if (requireRequirementId && requirementId !== undefined && requirementId !== null && String(requirementId).trim()) {
     nextSubject = `${base}[${String(requirementId).trim()}]`;
   } else {
     nextSubject = `${base}${trailing ? trailing[0] : ''}`;
@@ -66,8 +73,13 @@ export function normalizeCommitMessage({ subject, body, requirementId, bugId } =
 }
 
 /** Convenience: validate after normalise (used by the runner after amend). */
-export function isCompliantCommit(info, requirementId) {
-  return validateCommitMessage({ subject: info?.subject, body: info?.body, requirementId });
+export function isCompliantCommit(info, requirementId, requireRequirementId = true) {
+  return validateCommitMessage({
+    subject: info?.subject,
+    body: info?.body,
+    requirementId,
+    requireRequirementId,
+  });
 }
 
 /**
@@ -81,7 +93,7 @@ export function isCompliantCommit(info, requirementId) {
  * @param {{requirementId?:string|number,email?:string}} rules
  * @returns {{ok:boolean, problems:string[]}}
  */
-export function validateCommitSeries(commits, { requirementId, email } = {}) {
+export function validateCommitSeries(commits, { requirementId, email, requireRequirementId = true } = {}) {
   const list = Array.isArray(commits) ? commits : [];
   const expectedEmail = String(email ?? '')
     .trim()
@@ -110,6 +122,7 @@ export function validateCommitSeries(commits, { requirementId, email } = {}) {
       }
     }
     if (
+      requireRequirementId &&
       requirementSuffix &&
       !String(commit?.subject ?? '')
         .trim()

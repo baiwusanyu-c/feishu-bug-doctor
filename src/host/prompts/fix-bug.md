@@ -44,9 +44,9 @@
 3. **实现**：做最小、正确、符合项目规范的修改；不要过度设计；不要改动与缺陷无关的文件。
 4. **自检（必须先做再提交）**：派一个独立的自检子代理（只评不改）按下面七项清单评审本次 diff，主会话根据结论修复并重检，最多 {{selfCheckMaxRounds}} 轮。
 5. **提交**（通过自检后，且确实修改了生产代码）：
-   - 提交标题必须匹配：`fix(<scope>): <描述>[{{requirementId}}]`，例如 `fix(report): 修复表格分页错位[{{requirementId}}]`。
+   - 提交标题必须匹配：`{{commitSubjectFormat}}`，例如 `{{commitSubjectExample}}`。
    - 提交信息正文最后一行必须是：`Co-Authored-By: Claude Opus 4.7 <noreply@anthropic.com>`。
-   - 需求 ID 必须是 **{{requirementId}}**，紧跟标题末尾、无空格。
+   {{requirementIdCommitRule}}
    - 作者与提交者邮箱必须是 **{{commitEmail}}**（`{{commitIdentity}}`）；不要在命令里用 `--author` / `-c user.email` 改成其他地址，也不要使用 `BUG_DOCTOR` 之类的占位身份。
    - 只提交本 worktree 内的改动；如已经有本轮的合规提交，不要重复提交。
    - 只加测试 / 文档 / Trellis 归档时**不要提交**：改为按上一节直接 `doctor_report` 报 `not_completed`。

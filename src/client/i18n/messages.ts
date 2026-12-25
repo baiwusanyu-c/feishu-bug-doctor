@@ -44,6 +44,11 @@ export const en = {
   切换为英文: 'Switch to English',
   切换为中文: 'Switch to Chinese',
   切换界面语言: 'Switch language',
+  浅色: 'Light',
+  深色: 'Dark',
+  跟随系统: 'System',
+  '外观：{label}': 'Appearance: {label}',
+  切换界面外观: 'Change appearance',
   英文: 'English',
   中文: '中文',
   操作: 'Actions',
@@ -692,6 +697,13 @@ export const en = {
     'No system folder picker is available here. Enter the absolute project folder path instead.',
   '飞书项目 MCP 返回 401：Token 可能已过期。请到设置重新粘贴或从全局 MCP 导入。':
     'Feishu Project MCP returned 401: the token may have expired. Paste a new one in Settings or import it from the global MCP config.',
+  '提交标题附带需求 ID': 'Include requirement ID in commit titles',
+  '关闭后，修复提交和验收合并提交都不再追加 [需求id] 后缀。':
+    'When off, fix commits and acceptance merge commits no longer require a [requirement id] suffix.',
+  '缺陷按需求拉取；MR/PR 目标分支（开发主分支）在这里设。':
+    'Bugs are pulled by requirement. The MR/PR target branch (development branch) is set here.',
+  '粘贴飞书项目需求链接，或直接输入需求 ID。MR/PR 目标分支（开发主分支）会取自这里。':
+    'Paste a Feishu Project requirement link or enter its ID. The MR/PR target branch (development branch) comes from here.',
 } as const;
 
 export type MessageKey = keyof typeof en;

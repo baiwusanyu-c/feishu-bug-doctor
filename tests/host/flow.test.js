@@ -561,3 +561,24 @@ describe('未修改生产代码门禁（cannot_reproduce）', () => {
     expect(h.git.calls.some(([name]) => name === 'push')).toBe(false);
   });
 });
+
+describe('提交标题附带需求 ID 开关', () => {
+  it('关闭后接受普通 fix(<scope>) 标题，不再 amend，验收合并标题也不带后缀', async () => {
+    const h = await hostWithDefects([makeDefect('9011')]);
+    const off = await h.service.setSettings({ requireRequirementId: false });
+    expect(off.requireRequirementId).toBe(false);
+    await h.service.refreshPending(h.requirement.id);
+    h.driver.setScript({ subject: 'fix(ui): 修复缺陷 #9011' });
+    const bugKey = `${h.project.id}:9011`;
+    await h.service.startManualFix(bugKey);
+    await h.service.runner.waitForIdle();
+
+    const bug = await h.service.getBug(bugKey);
+    expect(bug.status).toBe('completed');
+    expect(bug.commit).toBe('fix(ui): 修复缺陷 #9011');
+    expect(h.git.calls.some(([name]) => name === 'amendCommit')).toBe(false);
+    const merge = h.git.calls.find(([name]) => name === 'mergeIntoAcceptance');
+    expect(merge?.[1]?.requirementId).toBeUndefined();
+    expect(h.driver.state.calls.at(-1).prompt).toContain('不要给提交标题追加 [需求id] 后缀');
+  });
+});

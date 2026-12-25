@@ -4,6 +4,7 @@ import { BugDoctorMark } from '../components/BugDoctorMark';
 import { Chip } from '../components/Chip';
 import { EmptyState } from '../components/EmptyState';
 import { LanguageSwitch } from '../components/LanguageSwitch';
+import { ThemeMenu } from '../components/ThemeMenu';
 import { useApp } from '../state/AppContext';
 import { useI18n } from '../i18n';
 import type { Project, Snapshot } from '../types';
@@ -187,6 +188,7 @@ export function ProjectsPage() {
             </div>
           </div>
           <div className="fbd-home-actions">
+            <ThemeMenu />
             <LanguageSwitch />
             <ActionButton
               tone="clear"

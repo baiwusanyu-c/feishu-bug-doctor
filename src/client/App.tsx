@@ -1,4 +1,5 @@
 import { RefreshCw, TriangleAlert } from 'lucide-react';
+import { AppearanceProvider, type AppearanceState } from './appearance';
 import { BugDrawer } from './components/BugDrawer';
 import { DialogHost } from './components/Dialogs';
 import { EmptyState, SkeletonPage } from './components/EmptyState';
@@ -35,6 +36,8 @@ export interface BugDoctorAppProps {
   /** Optional DSH-bound translator. Standalone previews use the bundled dictionary. */
   translate?: Translate;
   onLocaleChange?: (locale: UiLocale) => void;
+  /** The shared DSH appearance preference (light / dark / system), when the host exposes it. */
+  appearance?: AppearanceState;
 }
 
 function AppShell({ pickDirectory }: { pickDirectory?: PickDirectory }) {
@@ -185,19 +188,22 @@ export function BugDoctorApp({
   locale,
   translate,
   onLocaleChange,
+  appearance,
 }: BugDoctorAppProps) {
   return (
-    <I18nProvider locale={locale} translate={translate} onLocaleChange={onLocaleChange}>
-      <BugDoctorAppInner
-        api={api}
-        initialSnapshot={initialSnapshot}
-        initialRoute={initialRoute}
-        initialGroup={initialGroup}
-        initialDialog={initialDialog}
-        pickDirectory={pickDirectory}
-        syncHash={syncHash}
-      />
-    </I18nProvider>
+    <AppearanceProvider value={appearance ?? null}>
+      <I18nProvider locale={locale} translate={translate} onLocaleChange={onLocaleChange}>
+        <BugDoctorAppInner
+          api={api}
+          initialSnapshot={initialSnapshot}
+          initialRoute={initialRoute}
+          initialGroup={initialGroup}
+          initialDialog={initialDialog}
+          pickDirectory={pickDirectory}
+          syncHash={syncHash}
+        />
+      </I18nProvider>
+    </AppearanceProvider>
   );
 }
 
@@ -209,7 +215,7 @@ function BugDoctorAppInner({
   initialDialog,
   pickDirectory,
   syncHash = true,
-}: Omit<BugDoctorAppProps, 'locale' | 'translate' | 'onLocaleChange'>) {
+}: Omit<BugDoctorAppProps, 'locale' | 'translate' | 'onLocaleChange' | 'appearance'>) {
   const controller = useAppController(api, {
     initialSnapshot,
     initialRoute,
