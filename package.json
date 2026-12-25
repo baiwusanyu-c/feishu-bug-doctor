@@ -1,6 +1,6 @@
 {
   "name": "feishu-bug-doctor",
-  "version": "0.0.1-rc.4",
+  "version": "0.0.1-rc.5",
   "description": "飞书项目缺陷夜间自动诊治、次日验收的 DSH 插件：Host 调度与流水线 + React 19 / Liquid Glass 工作台。",
   "type": "module",
   "license": "MIT",
