@@ -14,7 +14,7 @@ import { evaluateDefects, planRunFromEntries, bugFromDefect } from './phases/pul
 import { validateCommitMessage, normalizeCommitMessage, validateCommitSeries } from './phases/commit.js';
 import { isNonProductionOnlyChange } from './phases/change-scope.js';
 import { mergeAcceptance } from './phases/merge-accept.js';
-import { buildFixPrompt } from './prompts.js';
+import { buildFixPrompt, buildMergeConflictPrompt } from './prompts.js';
 import { buildLogDoc, joinNotes } from './docbuilder.js';
 import { makePhase } from './util/phase.js';
 import { formatLocalDate } from './util/rrule-lite.js';
@@ -587,7 +587,121 @@ export class Runner {
         merged: [],
       };
     }
+    if (merge.mergeSkipped?.length && merge.acceptanceWorktree) {
+      merge = await this._resolveAcceptanceConflicts({ runKey, req, project, run, merge });
+    }
     await this._finalizeRun(runKey, { merge });
+  }
+
+  /**
+   * A merge conflict with the local acceptance branch is not a reason to give up: start an
+   * isolated DSH session in the acceptance worktree, ask it to finish the conflicting merge,
+   * then verify by retrying mergeAcceptance from git reality. A conflict that persists is still
+   * recorded as mergeSkipped (never a fake merge).
+   */
+  async _resolveAcceptanceConflicts({ runKey, req, project, run, merge }) {
+    const skippedIds = new Set((merge.mergeSkipped ?? []).map(String));
+    const bugs = this.registry.state.bugs.filter(
+      (b) => b.runKey === runKey && b.status === 'completed' && b.branch && skippedIds.has(String(b.bugId)),
+    );
+    if (!bugs.length) return merge;
+
+    const failureWarnings = [];
+    let attempted = false;
+    for (const bug of bugs) {
+      const prompt = buildMergeConflictPrompt({
+        bug,
+        requirement: req,
+        acceptanceBranch: merge.acceptanceBranch,
+        acceptanceWorktree: merge.acceptanceWorktree,
+        projectPath: project.path,
+        commitEmail: project.commitEmail ?? '',
+      });
+      try {
+        await this.fixSession.launch({
+          bug: structuredClone(bug),
+          requirement: req,
+          project,
+          worktree: merge.acceptanceWorktree,
+          branch: merge.acceptanceBranch,
+          prompt,
+          mode: 'merge-conflict',
+          onSession: async (sessionId) => {
+            const at = this._now();
+            await this._patchBug(bug.bugKey, (b) => {
+              b.phases = [
+                ...(b.phases ?? []),
+                makePhase({
+                  ...this._phaseInput(
+                    '启动合并冲突解决会话',
+                    `在本地验收分支解决 #${bug.bugId} 的合并冲突 · session ${sessionId}`,
+                    'now',
+                  ),
+                }),
+              ];
+              b.updatedAt = at.toISOString();
+            });
+          },
+        });
+        attempted = true;
+      } catch (error) {
+        failureWarnings.push(
+          `#${bug.bugId} 自动解决验收冲突失败：${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+    }
+    if (!attempted) return { ...merge, warnings: [...(merge.warnings ?? []), ...failureWarnings] };
+
+    // Re-run the idempotent merge: branches the agent actually merged now report "already up to
+    // date" and count as merged; those still conflicted are aborted and reported as skipped.
+    const completed = this.registry.state.bugs
+      .filter((b) => b.runKey === runKey && b.status === 'completed')
+      .map((b) => structuredClone(b));
+    let retried;
+    try {
+      retried = await mergeAcceptance({
+        git: this.git,
+        project,
+        requirement: req,
+        date: run.date,
+        bugs: completed,
+        runKey,
+        requireRequirementId: this._settings().requireRequirementId !== false,
+      });
+    } catch (error) {
+      return {
+        ...merge,
+        warnings: [
+          ...(merge.warnings ?? []),
+          ...failureWarnings,
+          `自动解决冲突后重新合入验收分支异常：${error instanceof Error ? error.message : String(error)}`,
+        ],
+      };
+    }
+    const mergedNow = new Set((retried.merged ?? []).map(String));
+    for (const bug of bugs) {
+      if (!mergedNow.has(String(bug.bugId))) continue;
+      const at = this._now();
+      await this._patchBug(bug.bugKey, (b) => {
+        b.phases = [
+          ...(b.phases ?? []),
+          makePhase({
+            ...this._phaseInput(
+              '已自动解决冲突并合入本地验收分支',
+              `${merge.acceptanceBranch ?? '验收分支'} · 自动冲突解决会话完成后复核通过`,
+              'ok',
+            ),
+            linkLabel: null,
+            linkHref: null,
+          }),
+        ];
+        b.updatedAt = at.toISOString();
+      });
+    }
+    return {
+      ...retried,
+      warnings: [...(retried.warnings ?? []), ...failureWarnings],
+    };
   }
 
   async _finalizeRun(runKey, { merge = null, gateFailed = false, extraNotes = [] } = {}) {
@@ -612,16 +726,36 @@ export class Runner {
       for (const note of extraNotes) run.note = joinNotes(run.note, note);
       run.counts.fixed = bugs.filter((b) => b.status === 'completed').length;
       run.counts.awaitingAcceptance = bugs.filter((b) => b.status === 'completed' && b.acceptanceStatus == null).length;
-      run.counts.notCompleted = bugs.filter((b) => b.status === 'not_completed' || b.status === 'interrupted').length;
+      run.counts.notCompleted = bugs.filter((b) => b.status === 'not_completed').length;
+      run.counts.interrupted = bugs.filter((b) => b.status === 'interrupted').length;
       run.counts.accepted = bugs.filter((b) => b.acceptanceStatus === 'accepted').length;
       run.finishedAt = nowIso;
       run.durationMs = Math.max(0, at.getTime() - (Date.parse(run.startedAt) || at.getTime()));
       run.logPath = run.logDir;
       if (gateFailed || run.gateError) run.status = 'gate_failed';
       else if (run.counts.fixed > 0) run.status = 'ready_for_acceptance';
-      else if (run.counts.notCompleted > 0) run.status = 'failed';
+      else if (run.counts.notCompleted > 0 || (run.counts.interrupted ?? 0) > 0) run.status = 'failed';
       else run.status = 'completed';
     });
+    const finalizedRun = this._runByKey(runKey);
+    const finalizedReq = finalizedRun ? this._getReq(finalizedRun.requirementId) : null;
+    const finalizedProject = finalizedReq ? this._getProject(finalizedReq.projectId) : null;
+    if (merge?.acceptanceBranch && finalizedProject && typeof this.git.syncLocalAcceptance === 'function') {
+      try {
+        const synced = await this.git.syncLocalAcceptance({
+          project: finalizedProject,
+          branch: merge.acceptanceBranch,
+        });
+        if (synced && synced.ok === false && synced.message) {
+          await this._appendRunNote(runKey, `本地 playground 未自动切换：${synced.message}`);
+        }
+      } catch (error) {
+        await this._appendRunNote(
+          runKey,
+          `本地 playground 未自动切换：${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+    }
     await this._notifyRun(runKey);
   }
 
@@ -738,7 +872,8 @@ export class Runner {
       run.durationMs = Math.max(0, at.getTime() - (Date.parse(run.startedAt) || at.getTime()));
       run.counts.fixed = bugs.filter((b) => b.status === 'completed').length;
       run.counts.awaitingAcceptance = bugs.filter((b) => b.status === 'completed' && b.acceptanceStatus == null).length;
-      run.counts.notCompleted = bugs.filter((b) => b.status === 'not_completed' || b.status === 'interrupted').length;
+      run.counts.notCompleted = bugs.filter((b) => b.status === 'not_completed').length;
+      run.counts.interrupted = bugs.filter((b) => b.status === 'interrupted').length;
     });
     const req = (() => {
       const run = this._runByKey(runKey);

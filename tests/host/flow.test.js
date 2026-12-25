@@ -67,6 +67,7 @@ describe('待修复池 → 单 bug 手动诊治 → 验收闭环', () => {
     expect(h.review.calls).toHaveLength(1);
     expect(h.review.calls[0].requirement.developmentBranch).toBe('main');
     expect(h.git.calls.some(([name]) => name === 'mergeIntoAcceptance')).toBe(true);
+    expect(h.git.calls.some(([name]) => name === 'syncLocalAcceptance')).toBe(true);
 
     // log written in completed bucket with the documented schema
     const logPath = path.join(h.repoDir, run.logDir, 'completed', 'bug_id_9001.json');
@@ -615,5 +616,49 @@ describe('提交标题附带需求 ID 开关', () => {
     const merge = h.git.calls.find(([name]) => name === 'mergeIntoAcceptance');
     expect(merge?.[1]?.requirementId).toBeUndefined();
     expect(h.driver.state.calls.at(-1).prompt).toContain('不要给提交标题追加 [需求id] 后缀');
+  });
+});
+
+describe('本地验收分支合并冲突自动交给 agent 解决', () => {
+  it('冲突后会在验收 worktree 启动冲突解决会话，重试合并成功后不再 mergeSkipped', async () => {
+    const h = await hostWithDefects([makeDefect('9012')]);
+    const reqId = h.requirement.id;
+    await h.service.refreshPending(reqId);
+    h.git.mergeResult = { merged: false, conflict: true, message: 'CONFLICT (content): README.md' };
+    h.driver.setScript(async (input) => {
+      if (input.worktree.includes('acc-')) {
+        // The conflict-resolution session finishes the merge in git; fake the outcome.
+        h.git.mergeResult = { merged: true, conflict: false, message: '' };
+        return {
+          commit: false,
+          outcome: 'completed',
+          selfCheck: { rounds: 1, passed: true, residual: [] },
+          fixSummary: '已解决验收分支合并冲突',
+        };
+      }
+      return {};
+    });
+    const bugKey = `${h.project.id}:9012`;
+    const started = await h.service.startManualFix(bugKey);
+    await h.service.runner.waitForIdle();
+
+    expect(h.driver.state.calls).toHaveLength(2);
+    const conflictCall = h.driver.state.calls[1];
+    expect(conflictCall.worktree).toContain('acc-');
+    expect(conflictCall.prompt).toContain('git merge --no-ff fix/bug-9012');
+    expect(conflictCall.prompt).toContain('Co-Authored-By: Claude Opus 4.7 <noreply@anthropic.com>');
+    expect(conflictCall.prompt).toContain('[712374811]');
+    expect(h.git.calls.filter(([name]) => name === 'mergeIntoAcceptance')).toHaveLength(2);
+
+    const bug = await h.service.getBug(bugKey);
+    expect(bug.status).toBe('completed');
+    expect(bug.branchMergedIntoAcceptance).toBe(true);
+    expect(bug.mergeSkipped).toBe(false);
+    expect(bug.phases.map((p) => p.title)).toEqual(
+      expect.arrayContaining(['启动合并冲突解决会话', '已自动解决冲突并合入本地验收分支']),
+    );
+    const run = await h.service.getRun(started.runKey);
+    expect(run.mergeSkipped).toEqual([]);
+    expect(run.status).toBe('ready_for_acceptance');
   });
 });

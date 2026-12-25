@@ -101,12 +101,13 @@ test.describe('P3 / P3b / P4 · 缺陷工作台与验收抽屉', () => {
     await expect(page.getByTestId('confirm-dialog')).toContainText('终止本次诊治');
     await page.getByTestId('confirm-dialog-action').click();
     await expect(page.getByTestId('confirm-dialog')).toHaveCount(0);
-    await expect(page.getByText('现在没有正在修复的 bug')).toBeVisible();
-    await page.getByTestId('group-tab-unfixable').click();
-    const interrupted = page.locator('[data-bug-key="proj-panda:7897944646"][data-group="unfixable"]');
+    const interrupted = page.locator('[data-bug-key="proj-panda:7897944646"][data-group="fixing"]');
     await expect(interrupted).toBeVisible();
     await expect(interrupted).toContainText('中断');
     await expect(interrupted).toContainText('用户终止');
+    await expect(page.getByTestId('continue-7897944646')).toBeVisible();
+    await page.getByTestId('group-tab-unfixable').click();
+    await expect(page.locator('[data-bug-key="proj-panda:7897944646"]')).toHaveCount(0);
   });
 
   test('P3b pending pool: refresh, immediate single-bug fix, disappearance from the pool and abort', async ({
@@ -135,8 +136,7 @@ test.describe('P3 / P3b / P4 · 缺陷工作台与验收抽屉', () => {
     await page.getByTestId('group-tab-fixing').click();
     await page.getByTestId('abort-7897944705').click();
     await page.getByTestId('confirm-dialog-action').click();
-    await page.getByTestId('group-tab-unfixable').click();
-    const interrupted = page.locator('[data-bug-key="proj-panda:7897944705"][data-group="unfixable"]');
+    const interrupted = page.locator('[data-bug-key="proj-panda:7897944705"][data-group="fixing"]');
     await expect(interrupted).toBeVisible();
     await expect(interrupted).toContainText('中断');
   });

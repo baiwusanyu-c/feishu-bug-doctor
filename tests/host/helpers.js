@@ -99,6 +99,11 @@ export class FakeGitOps {
     return { ...this.mergeResult };
   }
 
+  async syncLocalAcceptance({ project, branch }) {
+    this.calls.push(['syncLocalAcceptance', { project, branch }]);
+    return { ok: true, message: `本地 playground 已同步到 ${branch}` };
+  }
+
   async cleanupWorktree({ worktree }) {
     this.calls.push(['cleanupWorktree', { worktree }]);
     this.worktrees.delete(worktree);

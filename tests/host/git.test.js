@@ -313,6 +313,31 @@ describe('GitOps worktrees (fake exec, never shells out)', () => {
     expect(calls.some((c) => c.args.includes('--abort'))).toBe(true);
   });
 
+  it('syncLocalAcceptance aligns a stale main checkout on the same branch and refuses real edits', async () => {
+    const base = await makeTempDir('fbd-git-');
+    const project = { path: path.join(base, 'demo-app'), title: 'demo-app' };
+    const branch = 'fix/2026-12-25_id_712374811';
+    const clean = createExec([
+      { match: 'rev-parse --abbrev-ref HEAD', stdout: `${branch}\n` },
+      { match: 'diff --quiet', stdout: '' },
+      { match: 'reset --hard HEAD', stdout: 'HEAD is now at abc1234\n' },
+    ]);
+    const git = new GitOps({ execFileImpl: clean.exec });
+    const result = await git.syncLocalAcceptance({ project, branch });
+    expect(result.ok).toBe(true);
+    expect(clean.calls.some((c) => c.args.includes('reset'))).toBe(true);
+
+    const dirty = createExec([
+      { match: 'rev-parse --abbrev-ref HEAD', stdout: 'dev-bigscreen\n' },
+      { match: 'status --porcelain', stdout: ' M src/a.ts\n' },
+    ]);
+    const git2 = new GitOps({ execFileImpl: dirty.exec });
+    const refused = await git2.syncLocalAcceptance({ project, branch });
+    expect(refused.ok).toBe(false);
+    expect(refused.message).toContain('未提交改动');
+    expect(dirty.calls.some((c) => c.args.includes('checkout'))).toBe(false);
+  });
+
   it('cleanupWorktree removes (fallback --force) and prunes; amend commit runs only in worktree', async () => {
     const base = await makeTempDir('fbd-git-');
     const root = path.join(base, '.fbd-worktrees');

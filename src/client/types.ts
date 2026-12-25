@@ -173,6 +173,7 @@ export interface RunCounts {
   fixed: number;
   awaitingAcceptance: number;
   notCompleted: number;
+  interrupted?: number;
   skipped: number;
   accepted: number;
   totalFetched: number;

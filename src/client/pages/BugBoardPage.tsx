@@ -140,6 +140,12 @@ function RunSummaryCard({
             <b>{run.counts.notCompleted}</b>
             <span>{t('无法修复')}</span>
           </div>
+          {(run.counts.interrupted ?? 0) > 0 && (
+            <div className="sum-stat is-warn">
+              <b>{run.counts.interrupted}</b>
+              <span>{t('中断')}</span>
+            </div>
+          )}
           <div className="sum-stat">
             <b>{run.counts.skipped}</b>
             <span>{t('跳过')}</span>

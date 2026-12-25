@@ -641,6 +641,41 @@ export class GitOps {
     };
   }
 
+  /**
+   * After a round merged its bugs into the local acceptance branch, make the project's normal
+   * checkout (where the local playground/dev-server runs) point at that same latest commit.
+   * A branch may be checked out in both the acceptance worktree and the main repo, in which
+   * case the main repo's index/worktree stays at the old commit and must be aligned explicitly.
+   * Only do this when it is safe: clean worktree, or an index-only lag (worktree == index).
+   * Uncommitted edits are never overwritten.
+   */
+  async syncLocalAcceptance({ project, branch }) {
+    const repo = project?.path;
+    if (!repo || !branch) return { ok: false, message: '缺少项目路径或验收分支' };
+    const currentRes = await this._git(repo, ['rev-parse', '--abbrev-ref', 'HEAD'], { allowFail: true });
+    if (!currentRes.ok) return { ok: false, message: '读取本地当前分支失败' };
+    const current = currentRes.stdout.trim();
+    if (current === branch) {
+      // If worktree == index there are no real uncommitted edits (only the stale index left
+      // behind when another worktree advanced the shared branch ref): it is safe to align.
+      const diff = await this._git(repo, ['diff', '--quiet'], { allowFail: true });
+      if (!diff.ok) return { ok: false, message: '项目主工作区有未提交改动，未自动切换；请提交或暂存后重试' };
+      const res = await this._git(repo, ['reset', '--hard', 'HEAD'], { allowFail: true });
+      return res.ok
+        ? { ok: true, message: `本地 playground 已同步到 ${branch}` }
+        : { ok: false, message: `同步本地 ${branch} 失败：${(res.stderr || res.stdout || '').trim().slice(0, 200)}` };
+    }
+    const status = await this._git(repo, ['status', '--porcelain', '--untracked-files=no'], { allowFail: true });
+    if (!status.ok) return { ok: false, message: '读取本地工作区状态失败' };
+    if (status.stdout.trim()) {
+      return { ok: false, message: '项目主工作区有未提交改动，未自动切换到验收分支；请先处理本地改动' };
+    }
+    const co = await this._git(repo, ['checkout', branch], { allowFail: true });
+    return co.ok
+      ? { ok: true, message: `本地 playground 已切到 ${branch}` }
+      : { ok: false, message: `切换到 ${branch} 失败：${(co.stderr || co.stdout || '').trim().slice(0, 200)}` };
+  }
+
   /** Remove a worktree (branch is kept). Tries a clean remove, then force; always prunes. */
   async cleanupWorktree({ project, worktree }) {
     const resolved = path.resolve(String(worktree ?? ''));

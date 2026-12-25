@@ -317,6 +317,9 @@ export function runResult(run: RunSummary, locale: UiLocale = 'zh'): { label: st
   if (run.counts.notCompleted > 0 && run.counts.fixed === 0) {
     return { label: t('无法修复 {count}', { count: run.counts.notCompleted }), tone: 'red' };
   }
+  if ((run.counts.interrupted ?? 0) > 0 && run.counts.fixed === 0) {
+    return { label: t('已中断 {count}', { count: run.counts.interrupted ?? 0 }), tone: 'orange' };
+  }
   if (run.status === 'running') return { label: t('诊治中'), tone: 'blue' };
   if (run.counts.totalFetched === 0) return { label: t('无待处理缺陷'), tone: 'neutral' };
   return { label: run.counts.fixed > 0 ? t('已完成') : t('已跳过'), tone: 'neutral' };
@@ -337,6 +340,9 @@ export function runSummaryTitle(run: RunSummary, locale: UiLocale = 'zh'): strin
       fixed: run.counts.fixed,
       accepted: run.counts.accepted,
     });
+  }
+  if (run.counts.fixed === 0 && (run.counts.interrupted ?? 0) > 0) {
+    return t('{count} 个已中断，待继续', { count: run.counts.interrupted ?? 0 });
   }
   if (run.counts.fixed === 0 && run.counts.notCompleted > 0) {
     return tp('{count} 个缺陷未能修复', run.counts.notCompleted);
@@ -372,7 +378,10 @@ export function reasonCodeLabel(code: string | null | undefined, locale: UiLocal
 
 export function bugGroupOf(bug: Bug): BugGroupKey {
   if (bug.ignored || bug.status === 'skipped_by_matrix') return 'ignored';
-  if (bug.status === 'not_completed' || bug.status === 'interrupted') return 'unfixable';
+  if (bug.status === 'not_completed') return 'unfixable';
+  // An interruption is not a failed fix verdict: keep it in the rework flow so it can be
+  // continued from its existing worktree / branch instead of disappearing into "unfixable".
+  if (bug.status === 'interrupted') return 'fixing';
   if (bug.status === 'completed' || bug.status === 'queued' || bug.status === 'fixing' || bug.status === 'self_check') {
     if (bug.acceptanceStatus === 'accepted') return 'accepted';
     if (bug.acceptanceStatus === 'rejected') return 'fixing';

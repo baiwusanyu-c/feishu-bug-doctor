@@ -60,6 +60,18 @@ function BugMeta({ bug, group }: { bug: Bug; group: BugGroupKey }) {
     );
   }
   if (group === 'fixing') {
+    if (bug.status === 'interrupted') {
+      return (
+        <div className="bug-meta fbd-bug-meta">
+          {bug.branch && (
+            <span>
+              <GitBranch size={12} aria-hidden /> {bug.branch}
+            </span>
+          )}
+          <span>{bug.reason ?? bug.statusDetail ?? t('已终止')}</span>
+        </div>
+      );
+    }
     return (
       <>
         <div className="bug-meta fbd-bug-meta">
@@ -266,7 +278,25 @@ export function BugRow({ bug, group: forcedGroup }: BugRowProps) {
           </>
         )}
 
-        {group === 'fixing' && (
+        {group === 'fixing' && bug.status === 'interrupted' && (
+          <ActionButton
+            tone="primary"
+            size="sm"
+            icon={<RotateCcw size={13} />}
+            loading={Boolean(state.busy[`supplement:${bug.bugKey}`])}
+            onClick={() =>
+              actions.addSupplement(
+                bug.bugKey,
+                bug.supplementNote?.trim() || bug.acceptanceFeedback?.trim() || '继续完成被中断的修复',
+              )
+            }
+            data-testid={`continue-${bug.bugId}`}
+          >
+            {t('继续修复')}
+          </ActionButton>
+        )}
+
+        {group === 'fixing' && bug.status !== 'interrupted' && (
           <>
             <ActionButton
               tone="clear"

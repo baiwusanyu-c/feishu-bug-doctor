@@ -1787,7 +1787,8 @@ export class BugDoctorService {
         bugs: bugs.length,
         fixing: bugs.filter((b) => ['queued', 'fixing', 'self_check'].includes(b.status)).length,
         awaitingAcceptance: bugs.filter((b) => b.status === 'completed' && b.acceptanceStatus == null).length,
-        notCompleted: bugs.filter((b) => b.status === 'not_completed' || b.status === 'interrupted').length,
+        notCompleted: bugs.filter((b) => b.status === 'not_completed').length,
+        interrupted: bugs.filter((b) => b.status === 'interrupted').length,
         accepted: bugs.filter((b) => b.acceptanceStatus === 'accepted').length,
       },
       runs: state.runs.slice(0, 6).map((r) => ({

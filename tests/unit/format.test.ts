@@ -139,7 +139,7 @@ describe('format helpers', () => {
     expect(bugChip(skipped)).toEqual({ label: '已跳过', tone: 'neutral' });
 
     expect(bugGroupOf({ ...waiting!, status: 'fixing', acceptanceStatus: 'rejected' })).toBe('fixing');
-    expect(bugGroupOf({ ...waiting!, status: 'interrupted' })).toBe('unfixable');
+    expect(bugGroupOf({ ...waiting!, status: 'interrupted' })).toBe('fixing');
     expect(bugChip({ ...waiting!, status: 'interrupted' })).toEqual({ label: '中断', tone: 'orange' });
   });
 
@@ -167,6 +167,24 @@ describe('format helpers', () => {
     expect(skipRuleDescription(2)).toContain('不是「待处理」');
     expect(skipRuleDescription(99)).toBe('自动跳过');
     expect(snapshot.bugs.some((bug) => bug.bugKey === DEMO_BUG_KEY)).toBe(true);
+  });
+
+  it('reports interrupted runs separately from unfixable runs', () => {
+    const run = {
+      ...snapshot.runs[0]!,
+      status: 'failed' as const,
+      counts: {
+        fixed: 0,
+        awaitingAcceptance: 0,
+        notCompleted: 0,
+        skipped: 0,
+        accepted: 0,
+        totalFetched: 1,
+        interrupted: 1,
+      },
+    };
+    expect(runResult(run)).toEqual({ label: '已中断 1', tone: 'orange' });
+    expect(runSummaryTitle(run)).toBe('1 个已中断，待继续');
   });
 
   it('buckets run start times by Shanghai date and hour, newest first', () => {

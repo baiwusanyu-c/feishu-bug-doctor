@@ -28,6 +28,54 @@ export function getSelfCheckChecklist() {
   return loadTemplate('self-check.md').trim();
 }
 
+/**
+ * Prompt for a dedicated merge-conflict session: the acceptance branch merge was aborted because
+ * it conflicted with a completed bug branch. The agent resolves it in the acceptance worktree and
+ * makes the merge commit; the runner then verifies by retrying the same merge.
+ */
+export function buildMergeConflictPrompt({
+  bug,
+  requirement,
+  acceptanceBranch,
+  acceptanceWorktree,
+  projectPath,
+  commitEmail,
+}) {
+  const requirementId = requirement?.workItemId ?? '';
+  const bugId = bug?.bugId ?? '';
+  const bugBranch = bug?.branch ?? `fix/bug-${bugId}`;
+  const subject = `merge(acceptance): 合入 fix/bug-${bugId}[${requirementId}]`;
+  return [
+    `# Bug 医生 · 本地验收分支合并冲突解决会话`,
+    '',
+    `本地验收分支 \`${acceptanceBranch}\` 合入缺陷 #${bugId} 的修复分支 \`${bugBranch}\` 时发生冲突（Runner 已 abort，没有留下半合并状态）。`,
+    '请在这里把这次合并做完；**只处理合并冲突，不要重做缺陷修复**。',
+    '',
+    '## 工作区',
+    '',
+    `- 验收 worktree：\`${acceptanceWorktree}\`（所有读写只允许在此目录）`,
+    `- 验收分支：\`${acceptanceBranch}\`（当前已检出）`,
+    `- 待合入的修复分支：\`${bugBranch}\``,
+    `- 项目主检出：\`${projectPath ?? ''}\`（**禁止修改**）`,
+    `- 提交身份：${commitEmail || '当前仓库 git 配置'}`,
+    `- 提交标题必须是：\`${subject}\``,
+    '',
+    '## 要做的事',
+    '',
+    `1. 在验收 worktree 执行 \`git merge --no-ff ${bugBranch}\`。`,
+    '2. 逐个解决冲突：**同时保留验收分支已有的其它修复与这个 bug 分支的修复意图**；不要简单整文件选一边，也不要用 reset/checkout 丢掉已有提交。',
+    '3. 如项目有相关单测/类型检查，做一次针对性验证。',
+    '4. 提交这次 merge：标题用上面的固定标题；正文最后一行：`Co-Authored-By: Claude Opus 4.7 <noreply@anthropic.com>`。',
+    '5. 确认 `git status` 干净，且没有残留的合并冲突。',
+    '',
+    '## 边界',
+    '',
+    '- 不 push、不创建或修改 MR/PR、不切到别的 worktree、不修改项目主检出。',
+    '- 这是单独的冲突解决会话，**不要调用 doctor_report**，也不要改动原 bug 的提交。',
+    '- 如果实在无法解决，保持工作区可清理并说明原因，不要制造假合并。',
+  ].join('\n');
+}
+
 function clip(text, max) {
   const value = String(text ?? '');
   return value.length > max ? `${value.slice(0, max)}…（已截断）` : value;

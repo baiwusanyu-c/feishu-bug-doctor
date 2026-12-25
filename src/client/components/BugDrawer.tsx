@@ -182,6 +182,7 @@ export function BugDrawer() {
 
   if (!snapshot || !bug) return null;
   const group = bugGroupOf(bug);
+  const interrupted = bug.status === 'interrupted';
   const run = snapshot.runs.find((r) => r.runKey === bug.runKey) ?? null;
   const requirement = snapshot.requirements.find((r) => r.id === bug.requirementId) ?? null;
   const chip = bugChip(bug, locale);
@@ -406,7 +407,39 @@ export function BugDrawer() {
               onRetry={(note) => actions.addSupplement(bug.bugKey, note)}
             />
           )}
-          {group === 'fixing' && <ProgressPanel bug={bug} onAbort={() => actions.requestAbort(bug.bugKey)} />}
+          {group === 'fixing' && interrupted && (
+            <section className="accept-box fbd-accept-box" aria-label={t('修复已中断')} data-testid="interrupted-panel">
+              <div className="ab-head">
+                <div>
+                  <div className="ab-title">{t('修复已中断')}</div>
+                  <p className="accept-hint">{bug.reason ?? bug.statusDetail ?? t('本次诊治未完成')}</p>
+                </div>
+                <Chip tone="orange" dot>
+                  {t('中断')}
+                </Chip>
+              </div>
+              <div className="accept-submit-row fbd-accept-submit-row">
+                <ActionButton
+                  tone="primary"
+                  size="sm"
+                  icon={<RotateCcw size={13} aria-hidden />}
+                  onClick={() => {
+                    void actions.addSupplement(
+                      bug.bugKey,
+                      bug.supplementNote?.trim() || bug.acceptanceFeedback?.trim() || '继续完成被中断的修复',
+                    );
+                  }}
+                  data-testid="continue-fix"
+                >
+                  {t('继续修复')}
+                </ActionButton>
+                <span className="caption">{t('沿用原 worktree 与分支；已产生的提交保留。')}</span>
+              </div>
+            </section>
+          )}
+          {group === 'fixing' && !interrupted && (
+            <ProgressPanel bug={bug} onAbort={() => actions.requestAbort(bug.bugKey)} />
+          )}
           {group === 'accepted' && <AcceptedPanel bug={bug} />}
           {group === 'ignored' && <IgnoredPanel bug={bug} />}
           {group === 'pending' && (
