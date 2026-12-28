@@ -489,6 +489,53 @@ describe('gate failure & pipeline failure branches', () => {
     expect(log.doc.reason_code).toBe('mr_push_failed');
   });
 
+  it('推送失败但本地 commit 已通过校验：仍合入验收分支并标记已合并', async () => {
+    const h = await hostWithDefects([makeDefect('9302')]);
+    await h.service.refreshPending(h.requirement.id);
+    h.git.failPush = 3;
+    const bugKey = `${h.project.id}:9302`;
+    const started = await h.service.startManualFix(bugKey);
+    await h.service.runner.waitForIdle();
+
+    const bug = await h.service.getBug(bugKey);
+    expect(bug.status).toBe('not_completed');
+    expect(bug.reasonCode).toBe('mr_push_failed');
+    expect(bug.commitHash).toBeTruthy();
+    expect(bug.branchMergedIntoAcceptance).toBe(true);
+    expect(bug.mergeSkipped).toBe(false);
+    expect(bug.acceptanceBranch).toMatch(/^fix\/\d{4}-\d{2}-\d{2}_id_712374811$/);
+    const run = await h.service.getRun(started.runKey);
+    expect(run.acceptanceBranch).toBe(bug.acceptanceBranch);
+    expect(run.mergeSkipped).toEqual([]);
+    expect(h.git.calls.some(([name, args]) => name === 'mergeIntoAcceptance' && args.bugId === '9302')).toBe(true);
+    expect(h.git.calls.some(([name]) => name === 'syncAcceptanceCheckouts')).toBe(true);
+  });
+
+  it('创建 MR 返回 409 时本地 commit 仍合入验收分支', async () => {
+    const h = await hostWithDefects([makeDefect('9303')]);
+    await h.service.refreshPending(h.requirement.id);
+    h.service.runner.config.retryDelayMs = 0;
+    let attempts = 0;
+    h.review.create = async (ctx) => {
+      h.review.calls.push(ctx);
+      attempts += 1;
+      throw new Error('HTTP 409：存在进行中的合并请求');
+    };
+    const bugKey = `${h.project.id}:9303`;
+    const started = await h.service.startManualFix(bugKey);
+    await h.service.runner.waitForIdle();
+
+    expect(attempts).toBe(3);
+    const bug = await h.service.getBug(bugKey);
+    expect(bug.status).toBe('not_completed');
+    expect(bug.reasonCode).toBe('mr_push_failed');
+    expect(bug.branchMergedIntoAcceptance).toBe(true);
+    expect(bug.mergeSkipped).toBe(false);
+    const run = await h.service.getRun(started.runKey);
+    expect(run.acceptanceBranch).toBe(bug.acceptanceBranch);
+    expect(h.git.calls.some(([name, args]) => name === 'mergeIntoAcceptance' && args.bugId === '9303')).toBe(true);
+  });
+
   it('提交信息不合规时自动 amend 补齐：[需求id] + Co-Authored-By 尾注', async () => {
     const h = await hostWithDefects([makeDefect('9401')]);
     await h.service.refreshPending(h.requirement.id);
@@ -565,6 +612,55 @@ describe('gate failure & pipeline failure branches', () => {
     const log = await h.service.logstore.findLatest(h.repoDir, '9701');
     expect(log.bucket).toBe('not-completed');
     expect(log.doc.status).toBe('not_completed');
+  });
+
+  it('插件卸载后旧 Runner 的在途会话被取消，不能继续创建 MR', async () => {
+    const h = await hostWithDefects([makeDefect('9702')]);
+    await h.service.refreshPending(h.requirement.id);
+    let release;
+    const hold = new Promise((resolve) => {
+      release = resolve;
+    });
+    h.driver.state.blocker = async () => {
+      await hold;
+    };
+    const bugKey = `${h.project.id}:9702`;
+    await h.service.startManualFix(bugKey);
+    await waitUntil(() => h.driver.state.calls.length === 1);
+
+    h.service.dispose();
+    await waitUntil(() => h.driver.state.cancels.length === 1, { timeoutMs: 500 });
+    expect(h.service.runner.isInFlight(bugKey)).toBe(true);
+
+    release();
+    await h.service.runner.waitForIdle();
+    expect(h.review.calls).toHaveLength(0);
+    expect(h.git.calls.some(([name]) => name === 'push')).toBe(false);
+    expect((await h.service.getBug(bugKey)).status).not.toBe('completed');
+    expect(h.service.runner.isInFlight(bugKey)).toBe(false);
+  });
+
+  it('在途 bug 即使被对账改成 interrupted，补充说明也不会再启动一层并发修复', async () => {
+    const h = await hostWithDefects([makeDefect('9703')]);
+    await h.service.refreshPending(h.requirement.id);
+    let release;
+    const hold = new Promise((resolve) => {
+      release = resolve;
+    });
+    h.driver.state.blocker = async () => {
+      await hold;
+    };
+    const bugKey = `${h.project.id}:9703`;
+    await h.service.startManualFix(bugKey);
+    await waitUntil(() => h.driver.state.calls.length === 1);
+    await h.service.registry.mutate((state) => {
+      state.bugs.find((b) => b.bugId === '9703').status = 'interrupted';
+    });
+
+    await expect(h.service.addSupplement(bugKey, '再起一轮')).rejects.toMatchObject({ code: 'conflict' });
+    expect(h.driver.state.calls).toHaveLength(1);
+    release();
+    await h.service.runner.waitForIdle();
   });
 });
 

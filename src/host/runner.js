@@ -90,6 +90,7 @@ export class Runner {
     /** @type {Map<string, Promise<void>>} */
     this.runsInFlight = new Map();
     this.cancelled = new Set();
+    this.shutdownRequested = false;
   }
 
   /* ----------------------------------------------------------------------- helpers */
@@ -346,6 +347,7 @@ export class Runner {
     if (queryError) throw queryError;
     const plan = await this._applyAutoPlan(runKey, req, project, entries);
     await this._processPlan(runKey, req, project, plan);
+    if (this.shutdownRequested) return;
     await this._mergeAndFinalize(runKey, req, project);
   }
 
@@ -515,6 +517,7 @@ export class Runner {
         bug.mergeSkipped = false;
         bug.branchMergedIntoAcceptance = false;
         bug.acceptanceBranch = null;
+        bug.localAcceptanceReady = false;
         bug.startedAt = nowIso;
         bug.elapsedLabel = '排队中';
         bug.statusDetail = `排队中 · 矩阵 #${decision.rule}`;
@@ -576,12 +579,25 @@ export class Runner {
     return candidates[0]?.branch ?? null;
   }
 
+  /**
+   * A validated local commit is what the local acceptance branch integrates; push/MR creation
+   * is an outward-facing follow-up. A failure there must never leave the branch the user opens
+   * in the playground stale. Keep this predicate in sync with mergeAcceptance().
+   */
+  _isAcceptanceMergeable(bug) {
+    return Boolean(bug?.branch) && (bug.status === 'completed' || bug.localAcceptanceReady === true);
+  }
+
+  _acceptanceCandidates(runKey) {
+    return this.registry.state.bugs
+      .filter((b) => b.runKey === runKey && this._isAcceptanceMergeable(b))
+      .map((b) => structuredClone(b));
+  }
+
   async _mergeAndFinalize(runKey, req, project) {
     const run = this._runByKey(runKey);
     if (!run) return;
-    const completed = this.registry.state.bugs
-      .filter((b) => b.runKey === runKey && b.status === 'completed')
-      .map((b) => structuredClone(b));
+    const completed = this._acceptanceCandidates(runKey);
     let merge;
     try {
       merge = await mergeAcceptance({
@@ -617,7 +633,7 @@ export class Runner {
   async _resolveAcceptanceConflicts({ runKey, req, project, run, merge }) {
     const skippedIds = new Set((merge.mergeSkipped ?? []).map(String));
     const bugs = this.registry.state.bugs.filter(
-      (b) => b.runKey === runKey && b.status === 'completed' && b.branch && skippedIds.has(String(b.bugId)),
+      (b) => b.runKey === runKey && this._isAcceptanceMergeable(b) && skippedIds.has(String(b.bugId)),
     );
     if (!bugs.length) return merge;
 
@@ -673,7 +689,7 @@ export class Runner {
     // while their conflict-resolution session was still running. They were deliverable before
     // the conflict and this retry re-verifies the merge from git reality.
     const completed = this.registry.state.bugs
-      .filter((b) => b.runKey === runKey && (b.status === 'completed' || skippedIds.has(String(b.bugId))))
+      .filter((b) => b.runKey === runKey && (this._isAcceptanceMergeable(b) || skippedIds.has(String(b.bugId))))
       .map((b) => {
         const copy = structuredClone(b);
         if (copy.status !== 'completed' && skippedIds.has(String(copy.bugId))) copy.status = 'completed';
@@ -709,7 +725,9 @@ export class Runner {
         // The merge is the ground truth: the host may have reconciled the run to `interrupted`
         // while the old Runner's conflict-resolution session was still working. Once the
         // conflict is resolved and merged, the bug is deliverable again → awaiting acceptance.
-        if (b.status !== 'completed') {
+        // A bug that already ended this run as not_completed (for example MR creation failed)
+        // stays not_completed: only a host-reconciled in-flight status is restored to awaiting.
+        if (b.status !== 'completed' && b.status !== 'not_completed') {
           b.status = 'completed';
           b.acceptanceStatus = null;
           b.acceptanceFeedback = null;
@@ -755,7 +773,7 @@ export class Runner {
         run.acceptanceBranch = merge.acceptanceBranch ?? null;
         run.mergeSkipped = [...(merge.mergeSkipped ?? [])];
         for (const bug of bugs) {
-          if (bug.status !== 'completed') continue;
+          if (!this._isAcceptanceMergeable(bug)) continue;
           bug.acceptanceBranch = run.acceptanceBranch;
           bug.branchMergedIntoAcceptance = Array.isArray(merge.merged) ? merge.merged.includes(bug.bugId) : false;
           bug.mergeSkipped = run.mergeSkipped.includes(bug.bugId);
@@ -984,6 +1002,7 @@ export class Runner {
       live.mergeSkipped = false;
       live.branchMergedIntoAcceptance = false;
       live.acceptanceBranch = null;
+      live.localAcceptanceReady = false;
       live.startedAt = nowIso;
       live.elapsedLabel = '排队中';
       live.statusDetail = '排队中 · 即将准备 worktree 与修复会话';
@@ -1055,6 +1074,7 @@ export class Runner {
       return;
     }
     await this._processBug({ runKey, req, project, item: { bugKey, mode, feedback, note } });
+    if (this.shutdownRequested) return;
     await this._mergeAndFinalize(runKey, req, project);
   }
 
@@ -1068,6 +1088,7 @@ export class Runner {
   /* ---------------------------------------------------------------------- per bug */
 
   async _processBug({ runKey, req, project, item }) {
+    if (this.shutdownRequested) return;
     const bugKey = item.bugKey;
     const started = this._findBug(bugKey);
     if (!started || started.bug.status === 'interrupted') return;
@@ -1505,6 +1526,7 @@ export class Runner {
       await this._patchBug(bugKey, (b) => {
         b.commit = finalInfo.subject;
         b.commitHash = finalInfo.hash;
+        b.localAcceptanceReady = true;
         b.phases = [
           ...(b.phases ?? []),
           makePhase({
@@ -1577,10 +1599,14 @@ export class Runner {
       });
     } catch (error) {
       if (isAbort(error) || signal.aborted) {
-        try {
-          await this._finishBugInterrupted(runKey, req, project, bugKey);
-        } catch {
-          /* ignore */
+        // The plugin is being unloaded/reloaded: the new service instance will reconcile the
+        // stale run to interrupted. Do not write a late "user aborted" state from the old one.
+        if (!this.shutdownRequested) {
+          try {
+            await this._finishBugInterrupted(runKey, req, project, bugKey);
+          } catch {
+            /* ignore */
+          }
         }
       } else {
         try {
@@ -1733,6 +1759,35 @@ export class Runner {
   }
 
   /* ------------------------------------------------------------------ abort / cleanup */
+
+  /**
+   * Stop every in-flight task owned by this service instance when the plugin unloads. Without
+   * this, a reload leaves the old Runner awaiting the DSH session while a new service instance
+   * reconciles the same bug; both can finish and create the same MR (云效 then answers 409).
+   */
+  shutdown() {
+    if (this.shutdownRequested) return;
+    this.shutdownRequested = true;
+    for (const [bugKey, active] of this.active) {
+      this.cancelled.add(bugKey);
+      try {
+        active.controller.abort();
+      } catch {
+        /* ignore */
+      }
+      const bug = this._findBug(bugKey)?.bug;
+      const sessionId = bug?.sessionId;
+      if (sessionId && this.fixSession && typeof this.fixSession.cancel === 'function') {
+        try {
+          void Promise.resolve(
+            this.fixSession.cancel({ bugKey, sessionId, bug: bug ? structuredClone(bug) : null }),
+          ).catch(() => {});
+        } catch {
+          /* best effort */
+        }
+      }
+    }
+  }
 
   async abortFix(bugKey) {
     const found = this._findBug(bugKey);

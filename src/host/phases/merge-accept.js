@@ -17,7 +17,8 @@ export async function mergeAcceptance({
   requireRequirementId = true,
   acceptanceBranch = null,
 }) {
-  const completed = bugs.filter((b) => b.status === 'completed' && b.branch);
+  // Local integration depends on a validated commit, not on the later push/MR succeeding.
+  const completed = bugs.filter((b) => (b.status === 'completed' || b.localAcceptanceReady === true) && b.branch);
   const candidates = completed.filter((b) => !b.mergeSkipped);
   if (!completed.length) {
     return { acceptanceBranch: null, mergeSkipped: [], warnings: [], merged: [], acceptanceWorktree: null };

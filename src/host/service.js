@@ -267,6 +267,11 @@ export class BugDoctorService {
   /** Drop live SSE watcher subscriptions (called when the plugin is unloaded). */
   dispose() {
     this.watchers.clear();
+    try {
+      this.runner?.shutdown?.();
+    } catch {
+      /* best effort */
+    }
   }
 
   /** Called by index.js on the 60s timer. */
@@ -633,6 +638,9 @@ export class BugDoctorService {
     const trimmed = requireString(note, '补充说明不能为空。');
     const found = this._requireBug(bugKey);
     const bug = found.bug;
+    if (this.runner?.isInFlight?.(bugKey)) {
+      throw new BugDoctorError('conflict', '该缺陷仍在修复中，不能重复开始。');
+    }
     if (bug.status !== 'not_completed' && bug.status !== 'interrupted') {
       throw new BugDoctorError('conflict', '只有无法修复或已中断的缺陷可以补充说明后重试。');
     }
