@@ -1,3 +1,4 @@
+import { useId, useMemo, useState } from 'react';
 import type { BugPhase } from '../types';
 import { cn } from '../lib/format';
 import { useI18n } from '../i18n';
@@ -10,9 +11,49 @@ const TONE_CLASS: Record<NonNullable<BugPhase['tone']>, string> = {
   neutral: '',
 };
 
+/** Collapsed timeline details keep at most this many Unicode code points. */
+const DETAIL_LIMIT = 500;
+const DETAIL_ELLIPSIS = '…';
+
 export interface PhaseTimelineProps {
   phases: BugPhase[];
   onOpenLog?: () => void;
+}
+
+/** Clip a long detail by code point so a surrogate pair (e.g. an emoji) is never split in half. */
+export function truncateTimelineDetail(detail: string, limit = DETAIL_LIMIT): { text: string; truncated: boolean } {
+  const chars = Array.from(detail);
+  if (chars.length <= limit) return { text: detail, truncated: false };
+  return { text: `${chars.slice(0, limit).join('')}${DETAIL_ELLIPSIS}`, truncated: true };
+}
+
+/**
+ * Renders a phase detail with a 500-code-point collapsed state. The full text only ever enters
+ * the DOM after the user expands it; it is not hidden with CSS or stashed in an attribute.
+ */
+function PhaseDetail({ phaseId, detail }: { phaseId: string; detail: string }) {
+  const { t } = useI18n();
+  const [expanded, setExpanded] = useState(false);
+  const bodyId = useId();
+  const { text, truncated } = useMemo(() => truncateTimelineDetail(detail), [detail]);
+  return (
+    <>
+      <div id={bodyId} className="tl-desc fbd-tl-desc" data-testid={`timeline-detail-${phaseId}`}>
+        {truncated && !expanded ? text : detail}
+      </div>
+      {truncated && (
+        <button
+          type="button"
+          className="fbd-tl-toggle"
+          aria-expanded={expanded}
+          aria-controls={bodyId}
+          onClick={() => setExpanded((value) => !value)}
+        >
+          {expanded ? t('收起') : t('展开全部')}
+        </button>
+      )}
+    </>
+  );
 }
 
 /** The vertical branch-inspired timeline from the drawer; each phase is a real event record. */
@@ -44,7 +85,7 @@ export function PhaseTimeline({ phases, onOpenLog }: PhaseTimelineProps) {
               {phase.dateLabel && <span className="who">{phase.dateLabel}</span>}
               {phase.who && <span className="who">{phase.who}</span>}
             </div>
-            {phase.detail && <div className="tl-desc fbd-tl-desc">{phase.detail}</div>}
+            {phase.detail && <PhaseDetail phaseId={phase.id} detail={phase.detail} />}
             {phase.linkLabel && onOpenLog && (
               <button type="button" className="fbd-tl-session-link" onClick={onOpenLog}>
                 {phase.linkLabel}

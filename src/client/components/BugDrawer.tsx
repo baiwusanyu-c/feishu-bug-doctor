@@ -191,7 +191,10 @@ export function BugDrawer() {
     : `${snapshot.settings.doctorLogDir}/completed/bug_id_${bug.bugId}.json`;
   const openLog = (): void => actions.openLog(bug.projectId, logPath, t('修复日志 · #{id}', { id: bug.bugId }));
   const ignoredBusy = Boolean(state.busy[`ignore:${bug.bugKey}`]);
-  const canCleanup = group === 'accepted' && Boolean(bug.mr?.merged) && Boolean(bug.worktree);
+  // Do not pre-disable on the local `mr.merged` flag: it goes stale after the user merges the
+  // MR/PR outside the plugin. Cleanup is an explicit confirmed action; the Host still refreshes
+  // the live merge state when it is attempted so the record stays accurate.
+  const canCleanup = group === 'accepted' && Boolean(bug.worktree);
   return (
     <div className="fbd-drawer-overlay" data-testid="bug-drawer-overlay">
       <button
@@ -460,14 +463,19 @@ export function BugDrawer() {
             </section>
           )}
 
-          {(bug.worktree || group === 'accepted') && (
+          {bug.worktree && (
             <div className="danger-zone fbd-danger-zone">
               <span>
                 {group === 'accepted'
-                  ? bug.mr?.merged
-                    ? t('验收通过且 MR 已合并，可清理 worktree；分支保留。')
-                    : t('验收通过；MR 合并后可清理 worktree，分支保留。')
-                  : t('清理只删除 worktree 目录；分支保留。验收通过且 MR 合并后才可清理。')}
+                  ? t(
+                      '清理会删除本地 worktree、本地分支与远端 fix/bug-{id} 分支，MR 记录保留；请确认 MR 已合并，操作不可撤销。',
+                      {
+                        id: bug.bugId,
+                      },
+                    )
+                  : t('验收通过后可清理本地 worktree 与本地/远端 fix/bug-{id} 分支；清理前会再次确认。', {
+                      id: bug.bugId,
+                    })}
               </span>
               <ActionButton
                 tone="clear"

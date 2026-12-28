@@ -81,6 +81,10 @@ function sanitizeSegment(value) {
   );
 }
 
+function gitFailureText(result) {
+  return (result?.stderr || result?.stdout || '').trim().split('\n').slice(-2).join(' ').slice(0, 300);
+}
+
 /** Commit identities are a real mailbox; BUG_DOCTOR / local placeholders must never be used. */
 export function isValidCommitEmail(value) {
   const email = String(value ?? '').trim();
@@ -335,12 +339,14 @@ export class GitOps {
     if (await this._dirExists(wtPath)) {
       if (await this._isWorktreeAt(wtPath)) {
         const cur = await this._git(wtPath, ['rev-parse', '--abbrev-ref', 'HEAD'], { allowFail: true });
-        return {
-          worktree: wtPath,
-          branch: cur.ok && cur.stdout.trim() ? cur.stdout.trim() : branch,
-          reused: true,
-          baseBranch: devBranch,
-        };
+        const currentBranch = cur.ok ? cur.stdout.trim() : '';
+        if (currentBranch && currentBranch !== branch) {
+          throw new GitError(
+            `worktree 当前位于分支 ${currentBranch}，与 bug 的修复分支 ${branch} 不一致；请先切回该分支，未自动继续。`,
+            { code: 'worktree_branch_mismatch', cwd: wtPath },
+          );
+        }
+        return { worktree: wtPath, branch, reused: true, baseBranch: devBranch };
       }
       throw new GitError(`worktree 路径已存在但不是有效 git worktree：${wtPath}`, {
         code: 'worktree_invalid',
@@ -736,13 +742,61 @@ export class GitOps {
     };
   }
 
-  /** Remove a worktree (branch is kept). Tries a clean remove, then force; always prunes. */
-  async cleanupWorktree({ project, worktree }) {
+  /**
+   * Remove a worktree. Tries a clean remove, then force; always prunes.
+   *
+   * With `deleteBranches: true` this also deletes the bug branch locally and on `origin` (the
+   * remote side of the worktree). The plugin only ever owns `fix/bug-*` branches, so any other
+   * branch name is refused before anything is removed. `expectedBranch` (when supplied) must match
+   * the target as well, and a worktree checked out on a different branch is never removed.
+   * Missing worktrees / already-deleted branches are treated as success, which makes a partially
+   * failed cleanup safe to retry. MR records are never touched here.
+   */
+  async cleanupWorktree({ project, worktree, branch = null, deleteBranches = false, expectedBranch = null }) {
     const resolved = path.resolve(String(worktree ?? ''));
     this.assertWorktreeCwd(resolved, project);
     const exists = await this._dirExists(resolved);
+    const branchName = String(branch ?? '').trim();
+    if (deleteBranches) {
+      const expected = String(expectedBranch ?? branchName).trim();
+      if (!branchName) {
+        return {
+          ok: false,
+          message: '缺少要清理的修复分支名，未删除 worktree。',
+          localRemoved: false,
+          localBranchDeleted: false,
+          remoteBranchDeleted: false,
+        };
+      }
+      if (!branchName.startsWith('fix/bug-') || (expected && branchName !== expected)) {
+        return {
+          ok: false,
+          message: `拒绝清理：分支 ${branchName} 不是当前 bug 的 fix/bug-* 分支，未删除 worktree。`,
+          localRemoved: false,
+          localBranchDeleted: false,
+          remoteBranchDeleted: false,
+        };
+      }
+      if (exists) {
+        const cur = await this._git(resolved, ['rev-parse', '--abbrev-ref', 'HEAD'], { allowFail: true });
+        if (cur.ok) {
+          const currentBranch = cur.stdout.trim();
+          if (currentBranch !== branchName) {
+            const shown = currentBranch === 'HEAD' ? 'detached HEAD' : currentBranch || '未知分支';
+            return {
+              ok: false,
+              message: `worktree 当前位于 ${shown}，与待清理分支 ${branchName} 不一致，未删除 worktree。`,
+              localRemoved: false,
+              localBranchDeleted: false,
+              remoteBranchDeleted: false,
+            };
+          }
+        }
+      }
+    }
     let ok = true;
     let message = 'worktree 已清理，分支保留。';
+    let localRemoved = false;
     if (exists) {
       let res = await this._git(project.path, ['worktree', 'remove', resolved], {
         allowFail: true,
@@ -756,11 +810,78 @@ export class GitOps {
       }
       if (!res.ok) {
         ok = false;
-        message = `git worktree remove 失败：${(res.stderr || res.stdout || '').trim().split('\n').slice(-2).join(' ').slice(0, 300)}`;
+        message = `git worktree remove 失败：${gitFailureText(res)}`;
+      } else {
+        localRemoved = true;
       }
     }
     await this._git(project.path, ['worktree', 'prune'], { allowFail: true });
-    return { ok, message };
+    if (!ok || !deleteBranches) {
+      return { ok, message, localRemoved, localBranchDeleted: false, remoteBranchDeleted: false };
+    }
+
+    let localBranchDeleted = false;
+    let remoteBranchDeleted = false;
+    let remoteBranchFound = false;
+
+    if (await this._branchExistsLocal(project.path, branchName)) {
+      const del = await this._git(project.path, ['branch', '-D', branchName], { allowFail: true });
+      if (del.ok) localBranchDeleted = true;
+      else {
+        return {
+          ok: false,
+          message: `本地 worktree 已清理，但本地分支 ${branchName} 删除失败：${gitFailureText(del)}；未删除远端分支，可处理后重试。`,
+          localRemoved,
+          localBranchDeleted: false,
+          remoteBranchDeleted: false,
+        };
+      }
+    }
+
+    const failures = [];
+    const origin = await this._git(project.path, ['remote', 'get-url', 'origin'], { allowFail: true });
+    if (origin.ok) {
+      let remoteHeads = null;
+      try {
+        remoteHeads = await this.lsRemoteHeads(project.path, branchName);
+      } catch (error) {
+        failures.push(
+          `无法查询远端分支 origin/${branchName}：${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+      if (remoteHeads) {
+        remoteBranchFound = remoteHeads.includes(branchName);
+        if (remoteBranchFound) {
+          const del = await this._git(project.path, ['push', 'origin', '--delete', branchName], {
+            allowFail: true,
+            timeoutMs: 120_000,
+          });
+          if (del.ok) remoteBranchDeleted = true;
+          else failures.push(`远端分支 origin/${branchName} 删除失败：${gitFailureText(del)}`);
+        }
+      }
+    }
+
+    if (failures.length) {
+      return {
+        ok: false,
+        message: `本地 worktree 已清理，但分支清理未完成：${failures.join('；')}。可再次点击重试。`,
+        localRemoved,
+        localBranchDeleted,
+        remoteBranchDeleted,
+      };
+    }
+    return {
+      ok: true,
+      message:
+        localBranchDeleted || remoteBranchFound
+          ? `worktree 已清理，本地与远端分支 ${branchName} 已删除。`
+          : `worktree 已清理；分支 ${branchName} 已不存在。`,
+      localRemoved,
+      localBranchDeleted,
+      remoteBranchDeleted,
+      remoteBranchFound,
+    };
   }
 
   async listWorktrees(projectPath) {

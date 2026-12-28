@@ -9,6 +9,7 @@ export type ConfirmAction =
   | { type: 'removeRequirement'; requirementId: string }
   | { type: 'abortFix'; bugKey: string }
   | { type: 'cleanupWorktree'; bugKey: string }
+  | { type: 'cleanupAllWorktrees'; bugKeys: string[] }
   | { type: 'deleteTrigger'; triggerId: string };
 
 export type DialogState =

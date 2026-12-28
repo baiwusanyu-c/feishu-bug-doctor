@@ -15,6 +15,13 @@
  */
 import { randomRequestId } from '../util/ids.js';
 
+/**
+ * Reuse the bug's DSH session for rework / continue-fix. Only once a bug has been reworked
+ * more than this many times do we fork the previous session into a fresh branch instead of
+ * appending even more turns to the same conversation.
+ */
+export const SESSION_FORK_AFTER_REWORKS = 10;
+
 export class FixSessionUnavailableError extends Error {
   constructor(message = 'DSH sessionController 服务不可用，无法启动修复会话') {
     super(message);
@@ -47,6 +54,23 @@ function sleep(ms, signal) {
   });
 }
 
+function extractSessionId(value) {
+  return String(value?.sessionId ?? value?.session_id ?? value?.value?.sessionId ?? value?.id ?? '').trim();
+}
+
+/**
+ * Deterministic, bug-id-first session title. Rework reuses the same conversation, so the title
+ * deliberately has no rework marker and never changes between attempts.
+ */
+export function buildBugSessionTitle(bug) {
+  const bugId = String(bug?.bugId ?? '').trim();
+  const title = String(bug?.title ?? '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!bugId) return title || 'Bug doctor';
+  return title ? `#${bugId} · ${title}` : `#${bugId}`;
+}
+
 export class DshFixSessionDriver {
   /**
    * @param {object} options
@@ -57,6 +81,7 @@ export class DshFixSessionDriver {
    * @param {string} [options.timeZone]
    * @param {number} [options.waitTimeoutMs]  per-wait poll window (loops until idle)
    * @param {number} [options.maxInputRounds] how many `input-required` polls before giving up
+   * @param {number} [options.forkAfterReworks] fork the reused session after this many reworks
    * @param {object} [options.logger]
    */
   constructor({
@@ -68,6 +93,7 @@ export class DshFixSessionDriver {
     waitTimeoutMs = 60_000,
     maxInputRounds = 5,
     inputRetryDelayMs = 2_000,
+    forkAfterReworks = SESSION_FORK_AFTER_REWORKS,
     logger = null,
   } = {}) {
     this.getSessionController = getSessionController ?? (() => undefined);
@@ -78,6 +104,7 @@ export class DshFixSessionDriver {
     this.waitTimeoutMs = waitTimeoutMs;
     this.maxInputRounds = maxInputRounds;
     this.inputRetryDelayMs = inputRetryDelayMs;
+    this.forkAfterReworks = forkAfterReworks;
     this.logger = logger;
   }
 
@@ -128,15 +155,98 @@ export class DshFixSessionDriver {
     }
   }
 
+  async _resolveAgent(controller, sessionId) {
+    if (!sessionId || typeof controller.resolveAgent !== 'function') return null;
+    try {
+      const resolved = await controller.resolveAgent(sessionId);
+      return resolved?.agent ?? null;
+    } catch {
+      return null;
+    }
+  }
+
   /**
-   * Create a DSH session in the worktree, prompt it with the fix template and wait for idle.
-   * @returns {Promise<{sessionId:string, outcome:string|null, report:object|null, fixSummary:string, selfCheck:object|null, reasonCode:string|null, reason:string|null, evidence:any}>}
+   * Keep an existing session pointed at this bug's worktree. Reused sessions already live in the
+   * project workspace; setting the projected working directory again is idempotent and protects
+   * against a stale/moved worktree. A deployment without the workingDirectory service can still
+   * reuse sessions (their cwd was the worktree when they were created).
    */
-  async launch({ bug, project, worktree, prompt, signal, onSession } = {}) {
-    const controller = this._controller();
-    if (!worktree) throw new FixSessionUnavailableError('缺少 worktree，无法创建修复会话');
-    if (signal?.aborted) throw abortError();
-    const controllerSignal = signal ?? new AbortController().signal;
+  async _bindWorkingDirectory(agent, worktree, signal) {
+    const workingDirectory = this._service(this.getWorkingDirectory);
+    if (!workingDirectory || typeof workingDirectory.set !== 'function') return true;
+    try {
+      await workingDirectory.set(agent, worktree, signal);
+      return true;
+    } catch {
+      if (signal?.aborted) throw abortError();
+      return false;
+    }
+  }
+
+  /** Best-effort stable title; the title service may not be mounted in every profile. */
+  async _renameSession(controller, sessionId, title) {
+    if (!title || typeof controller.rename !== 'function') return false;
+    try {
+      await controller.rename({ sessionId, title });
+      return true;
+    } catch (error) {
+      try {
+        this.logger?.warn?.(
+          `feishu-bug-doctor: 会话标题设置失败（不影响修复）：${error instanceof Error ? error.message : String(error)}`,
+        );
+      } catch {
+        /* logging is best effort */
+      }
+      return false;
+    }
+  }
+
+  /**
+   * For rework / continue-fix (and an automatic retry of a bug that already has a session),
+   * reuse the bug's existing DSH session. Once the bug has been reworked more than
+   * `forkAfterReworks` times, fork the previous session first (same event history prefix, new
+   * session id) and keep working in the fork. Any failure in reuse/fork falls back to a freshly
+   * created session, so a lost/archived session never blocks a retry.
+   */
+  async _reuseOrForkSession({ controller, bug, worktree, priorSessionId, signal }) {
+    if (!priorSessionId) return null;
+    const reworkCount = Number(bug?.reworkCount ?? 0);
+    if (reworkCount > this.forkAfterReworks && typeof controller.fork === 'function') {
+      try {
+        const forked = await controller.fork({ sessionId: priorSessionId });
+        const forkedId = extractSessionId(forked);
+        if (forkedId) {
+          const agent = await this._resolveAgent(controller, forkedId);
+          if (agent && (await this._bindWorkingDirectory(agent, worktree, signal))) {
+            return { sessionId: forkedId, sessionReused: false, sessionForked: true, forkedFrom: priorSessionId };
+          }
+          // A fork without a bound agent must not receive the prompt in the wrong directory.
+          try {
+            if (typeof controller.cancel === 'function') await controller.cancel({ sessionId: forkedId });
+          } catch {
+            /* best effort */
+          }
+        }
+      } catch (error) {
+        if (signal?.aborted) throw abortError();
+        try {
+          this.logger?.warn?.(
+            `feishu-bug-doctor: 返工会话分叉失败，回退复用原会话：${error instanceof Error ? error.message : String(error)}`,
+          );
+        } catch {
+          /* logging is best effort */
+        }
+      }
+    }
+    const agent = await this._resolveAgent(controller, priorSessionId);
+    if (agent && (await this._bindWorkingDirectory(agent, worktree, signal))) {
+      return { sessionId: priorSessionId, sessionReused: true, sessionForked: false, forkedFrom: null };
+    }
+    return null;
+  }
+
+  /** Create a session in the project workspace (then move it to the worktree), or fall back to cwd. */
+  async _createSession({ controller, project, worktree, signal }) {
     // Preferred path: create the conversation in the associated project workspace, then move its
     // working directory into the worktree. If any part of this is unavailable/fails, fall back to
     // the legacy cwd-only session (which DSH shows under “未分组” but still runs in the worktree).
@@ -152,21 +262,17 @@ export class DshFixSessionDriver {
     if (canBindWorkspace) {
       try {
         created = await controller.create({ workspaceId: workspace.id });
-        const boundId = String(
-          created?.sessionId ?? created?.session_id ?? created?.value?.sessionId ?? created?.id ?? '',
-        );
+        const boundId = extractSessionId(created);
         if (!boundId) throw new Error('DSH sessionController.create 未返回 sessionId');
         const resolved = await controller.resolveAgent(boundId);
         const agent = resolved?.agent;
         if (!agent) throw new Error('DSH 无法解析刚创建的会话 Agent');
-        await workingDirectory.set(agent, worktree, controllerSignal);
+        await workingDirectory.set(agent, worktree, signal);
       } catch {
         // Never run the fix prompt in the project root: cancel the half-bound session and fall
         // back to creating a plain cwd=worktree session.
         try {
-          const failedId = String(
-            created?.sessionId ?? created?.session_id ?? created?.value?.sessionId ?? created?.id ?? '',
-          );
+          const failedId = extractSessionId(created);
           if (failedId && typeof controller.cancel === 'function') await controller.cancel({ sessionId: failedId });
         } catch {
           /* best effort */
@@ -183,13 +289,57 @@ export class DshFixSessionDriver {
         });
       }
     }
-    const sessionId = String(
-      created?.sessionId ?? created?.session_id ?? created?.value?.sessionId ?? created?.id ?? '',
-    );
+    const sessionId = extractSessionId(created);
     if (!sessionId) throw new Error('DSH sessionController.create 未返回 sessionId');
+    return sessionId;
+  }
+
+  /**
+   * Reuse (or create/fork) the DSH session in the worktree, prompt it and wait for idle.
+   * @returns {Promise<{sessionId:string, sessionReused:boolean, sessionForked:boolean, forkedFrom:string|null, outcome:string|null, report:object|null, fixSummary:string, selfCheck:object|null, reasonCode:string|null, reason:string|null, evidence:any}>}
+   */
+  async launch({ bug, project, worktree, prompt, signal, onSession, mode = 'first-fix', sessionId } = {}) {
+    const controller = this._controller();
+    if (!worktree) throw new FixSessionUnavailableError('缺少 worktree，无法创建修复会话');
+    if (signal?.aborted) throw abortError();
+    const controllerSignal = signal ?? new AbortController().signal;
+
+    const priorSessionId = String(sessionId ?? bug?.sessionId ?? '').trim();
+    const isMergeConflict = mode === 'merge-conflict';
+    const reused = isMergeConflict
+      ? null
+      : await this._reuseOrForkSession({
+          controller,
+          bug,
+          worktree,
+          priorSessionId,
+          signal: controllerSignal,
+        });
+    let resolvedSessionId;
+    let sessionReused = false;
+    let sessionForked = false;
+    let forkedFrom = null;
+    if (reused) {
+      resolvedSessionId = reused.sessionId;
+      sessionReused = reused.sessionReused;
+      sessionForked = reused.sessionForked;
+      forkedFrom = reused.forkedFrom;
+    } else {
+      resolvedSessionId = await this._createSession({
+        controller,
+        project,
+        worktree,
+        signal: controllerSignal,
+      });
+    }
+    // A stable bug-id title is set explicitly (before the prompt) so auto title generation cannot
+    // replace it with a generic summary; reusing a session keeps the same name without a rework tag.
+    // Merge-conflict sessions stay untouched so they do not overwrite the bug's fix-session title.
+    if (!isMergeConflict) await this._renameSession(controller, resolvedSessionId, buildBugSessionTitle(bug));
+
     if (typeof onSession === 'function') {
       try {
-        await onSession(sessionId);
+        await onSession(resolvedSessionId);
       } catch {
         /* progress callback errors must not break the session */
       }
@@ -198,7 +348,7 @@ export class DshFixSessionDriver {
       await controller.prompt(
         {
           requestId: randomRequestId(),
-          sessionId,
+          sessionId: resolvedSessionId,
           mode: 'queue',
           content: [{ type: 'text', text: String(prompt ?? '') }],
           clientTimeZone: this.timeZone,
@@ -219,7 +369,10 @@ export class DshFixSessionDriver {
       if (controllerSignal.aborted) throw abortError();
       let result;
       try {
-        result = await controller.wait({ sessionId, timeoutMs: this.waitTimeoutMs, maxMessages: 30 }, controllerSignal);
+        result = await controller.wait(
+          { sessionId: resolvedSessionId, timeoutMs: this.waitTimeoutMs, maxMessages: 30 },
+          controllerSignal,
+        );
       } catch (error) {
         if (controllerSignal.aborted) throw abortError();
         throw new Error(`等待修复会话结束失败：${error instanceof Error ? error.message : String(error)}`, {
@@ -234,7 +387,10 @@ export class DshFixSessionDriver {
         if (inputRounds > this.maxInputRounds) {
           const report = this.reportStore?.get?.(bug?.bugId) ?? null;
           return {
-            sessionId,
+            sessionId: resolvedSessionId,
+            sessionReused,
+            sessionForked,
+            forkedFrom,
             outcome: 'not_completed',
             report,
             fixSummary: report?.fixSummary ?? '',
@@ -253,7 +409,10 @@ export class DshFixSessionDriver {
 
     const report = this.reportStore?.get?.(String(bug?.bugId ?? '')) ?? null;
     return {
-      sessionId,
+      sessionId: resolvedSessionId,
+      sessionReused,
+      sessionForked,
+      forkedFrom,
       outcome: report?.outcome ?? null,
       report,
       fixSummary: report?.fixSummary ?? '',

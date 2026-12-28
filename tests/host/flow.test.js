@@ -12,7 +12,7 @@ async function hostWithDefects(defects = []) {
 }
 
 describe('待修复池 → 单 bug 手动诊治 → 验收闭环', () => {
-  it('refreshPending 只建池不建 run；startManualFix 幂等；修复后写日志/MR/验收分支；accept 写回日志并流转飞书；cleanup 需 accepted + merged', async () => {
+  it('refreshPending 只建池不建 run；startManualFix 幂等；修复后写日志/MR/验收分支；accept 写回日志并流转飞书；cleanup 需 accepted 并清理本地/远端分支', async () => {
     const h = await hostWithDefects([makeDefect('9001'), makeDefect('9002')]);
     const reqId = h.requirement.id;
     const before = h.service.getSnapshot().runs.length;
@@ -96,6 +96,11 @@ describe('待修复池 → 单 bug 手动诊治 → 验收闭环', () => {
     // pending pool no longer contains the fixed bug
     expect(h.service.getSnapshot().pendingPool[reqId].some((b) => b.bugId === '9001')).toBe(false);
 
+    // Before acceptance cleanup is refused (the worktree may still be needed for rework).
+    const blockedBeforeAccept = await h.service.cleanupWorktree(bugKey);
+    expect(blockedBeforeAccept.ok).toBe(false);
+    expect(blockedBeforeAccept.message).toContain('验收通过');
+
     // accept: log → feishu transition (best effort) → counts
     h.feishu.calls.length = 0;
     const accepted = await h.service.accept(bugKey);
@@ -116,17 +121,16 @@ describe('待修复池 → 单 bug 手动诊治 → 验收闭环', () => {
     expect(runAfterAccept.status).toBe('completed');
     expect(runAfterAccept.counts).toMatchObject({ accepted: 1, awaitingAcceptance: 0 });
 
-    // cleanup requires accepted + MR merged
-    const blocked = await h.service.cleanupWorktree(bugKey);
-    expect(blocked.ok).toBe(false);
-    expect(blocked.message).toContain('MR/PR 尚未合并');
-    await h.service.registry.mutate((state) => {
-      const b = state.bugs.find((x) => x.bugKey === bugKey);
-      b.mr = { ...b.mr, merged: true };
-    });
+    // Once accepted, cleanup is an explicit confirmed action. It does NOT stay blocked on the
+    // local (often stale) mr.merged flag: the live check below may still report false, and the
+    // cleanup still removes the worktree and both branches.
+    expect(accepted.bug.mr.merged).toBe(false);
     const cleaned = await h.service.cleanupWorktree(bugKey);
     expect(cleaned.ok).toBe(true);
-    expect(h.git.calls.some(([name]) => name === 'cleanupWorktree')).toBe(true);
+    expect(h.review.checkMergedCalls).toHaveLength(1);
+    const cleanupCall = h.git.calls.find(([name]) => name === 'cleanupWorktree');
+    expect(cleanupCall).toBeTruthy();
+    expect(cleanupCall[1]).toMatchObject({ branch: 'fix/bug-9001', deleteBranches: true });
     expect((await h.service.getBug(bugKey)).worktree).toBeNull();
     expect(
       h.service
@@ -134,6 +138,94 @@ describe('待修复池 → 单 bug 手动诊治 → 验收闭环', () => {
         .bugs.find((b) => b.bugKey === bugKey)
         .phases.some((p) => p.title === '清理 worktree'),
     ).toBe(true);
+  });
+
+  it('cleanup refreshes a stale mr.merged flag and removes the local worktree plus local/remote branches', async () => {
+    const h = await hostWithDefects([makeDefect('9005')]);
+    await h.service.refreshPending(h.requirement.id);
+    const bugKey = `${h.project.id}:9005`;
+    await h.service.startManualFix(bugKey);
+    await h.service.runner.waitForIdle();
+    await h.service.accept(bugKey);
+    let bug = await h.service.getBug(bugKey);
+    expect(bug.acceptanceStatus).toBe('accepted');
+    expect(bug.mr.merged).toBe(false); // the plugin-created MR starts unmerged; the user merges it elsewhere
+    expect(bug.worktree).toBeTruthy();
+
+    h.review.checkMergedResult = true;
+    const result = await h.service.cleanupWorktree(bugKey);
+    expect(result.ok).toBe(true);
+    expect(h.review.checkMergedCalls).toHaveLength(1);
+    expect(h.review.checkMergedCalls[0].bug).toMatchObject({ bugKey, bugId: '9005' });
+    expect(h.review.checkMergedCalls[0].requirement).toMatchObject({
+      workItemId: h.requirement.workItemId,
+      projectId: h.project.id,
+    });
+    bug = await h.service.getBug(bugKey);
+    expect(bug.mr.merged).toBe(true); // refreshed and persisted for the UI/log
+    expect(bug.worktree).toBeNull();
+    expect(bug.branch).toBe('fix/bug-9005');
+    expect(bug.worktreeCleanedAt).toBeTruthy();
+    const cleanupCall = h.git.calls.find(([name]) => name === 'cleanupWorktree');
+    expect(cleanupCall[1]).toMatchObject({
+      branch: 'fix/bug-9005',
+      deleteBranches: true,
+    });
+    expect(cleanupCall[1].worktree).toContain('wt-bug-9005');
+    const cleanupPhase = bug.phases.find((p) => p.title === '清理 worktree');
+    expect(cleanupPhase.detail).toContain('本地与远端分支');
+    expect(cleanupPhase.detail).toContain('MR 记录保留');
+  });
+
+  it('keeps the worktree address for retry when local cleanup succeeds but remote branch deletion fails', async () => {
+    const h = await hostWithDefects([makeDefect('9006')]);
+    await h.service.refreshPending(h.requirement.id);
+    const bugKey = `${h.project.id}:9006`;
+    await h.service.startManualFix(bugKey);
+    await h.service.runner.waitForIdle();
+    await h.service.accept(bugKey);
+    await h.service.registry.mutate((state) => {
+      const b = state.bugs.find((x) => x.bugKey === bugKey);
+      b.mr = { ...b.mr, merged: true };
+    });
+    h.git.cleanupResult = {
+      ok: false,
+      localRemoved: true,
+      message: '本地 worktree 已清理，但分支清理未完成：远端分支删除失败。可再次点击重试。',
+    };
+    const failed = await h.service.cleanupWorktree(bugKey);
+    expect(failed.ok).toBe(false);
+    expect(failed.message).toContain('可再次点击重试');
+    let bug = await h.service.getBug(bugKey);
+    expect(bug.worktree).toBeTruthy();
+    expect(bug.phases.some((p) => p.title === '清理 worktree 未完成')).toBe(true);
+
+    h.git.cleanupResult = { ok: true, message: 'worktree 已清理，本地与远端分支 fix/bug-9006 已删除。' };
+    const retried = await h.service.cleanupWorktree(bugKey);
+    expect(retried.ok).toBe(true);
+    bug = await h.service.getBug(bugKey);
+    expect(bug.worktree).toBeNull();
+  });
+
+  it('refuses cleanup before touching git when the recorded branch belongs to another bug', async () => {
+    const h = await hostWithDefects([makeDefect('9007')]);
+    await h.service.refreshPending(h.requirement.id);
+    const bugKey = `${h.project.id}:9007`;
+    await h.service.startManualFix(bugKey);
+    await h.service.runner.waitForIdle();
+    await h.service.accept(bugKey);
+    await h.service.registry.mutate((state) => {
+      const b = state.bugs.find((x) => x.bugKey === bugKey);
+      b.branch = 'fix/bug-9999';
+    });
+    const before = h.git.calls.filter(([name]) => name === 'cleanupWorktree').length;
+    const result = await h.service.cleanupWorktree(bugKey);
+    expect(result.ok).toBe(false);
+    expect(result.message).toContain('不是预期的 fix/bug-9007');
+    expect(h.git.calls.filter(([name]) => name === 'cleanupWorktree')).toHaveLength(before);
+    const bug = await h.service.getBug(bugKey);
+    expect(bug.worktree).toBeTruthy();
+    expect(bug.worktreeCleanedAt).toBeUndefined();
   });
 
   it('accept 时飞书流转失败不会回滚本地验收；再次 accept 会重试流转', async () => {

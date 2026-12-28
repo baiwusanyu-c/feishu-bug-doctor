@@ -440,7 +440,10 @@
   display: flex;
   flex: 1;
   justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
   min-width: 200px;
+  flex-wrap: wrap;
 }
 
 .fbd-root input[type='search']::-webkit-search-cancel-button {
@@ -2067,11 +2070,21 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   padding-top: 12px;
   border-top: 1px solid var(--dsw-alias-border-l1);
   font-size: 11.5px;
   color: var(--dsw-alias-label-caption);
+}
+
+.fbd-danger-zone > span {
+  flex: 1 1 auto;
+  min-width: 0;
+  line-height: 1.55;
+}
+
+.fbd-danger-zone > .fbd-gbtn {
+  flex: 0 0 auto;
 }
 
 .fbd-drawer-ignored-note .accept-hint {
@@ -3570,4 +3583,29 @@
   .fbd-crumb-home {
     transition: none;
   }
+}
+
+/* Timeline long-detail toggle — same quiet link treatment as .fbd-tl-session-link */
+.fbd-tl-toggle {
+  display: inline-block;
+  margin-top: 2px;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  color: var(--dsw-alias-brand-primary);
+  font: inherit;
+  font-size: 11.5px;
+  line-height: 1.55;
+  cursor: pointer;
+}
+
+.fbd-tl-toggle:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.fbd-tl-toggle:focus-visible {
+  outline: 2px solid var(--dsw-alias-brand-primary);
+  outline-offset: 2px;
+  border-radius: 3px;
 }

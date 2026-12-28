@@ -26,6 +26,7 @@ The screenshots use the seeded data from `pnpm dev`.
 
 - Runs on a schedule or on demand. Add triggers such as daily at 01:00, Tue/Thu at 01:00, cron, or RRULE; use **Fix now** on a single pending bug when that is all you need.
 - Gives each bug a reusable worktree and `fix/bug-<id>` branch. Rework stays in the same worktree.
+- Rework and **Continue fix** reuse the bug's DSH session; only after more than 10 reworks is a new session forked from the previous one. Session titles lead with `#<bugId> · <bug title>` and carry no rework marker.
 - Starts a DSH agent session that follows the project's Trellis workflow, runs a self-check, and reports back with `doctor_report`.
 - Commits with the requirement id, pushes the branch, and opens a Codeup MR or GitHub PR against the requirement's development branch.
 - Merges finished bug branches into a local-only acceptance branch, so you can review the full batch in the morning. The acceptance branch is sticky per requirement: later days and rework merges keep updating the same branch instead of creating a new date branch.
@@ -39,7 +40,7 @@ The screenshots use the seeded data from `pnpm dev`.
 4. **Commit and open a change request.** Commits look like `fix(<scope>): <description>[<requirementId>]`. The branch is pushed and a Codeup MR or GitHub PR is opened. The PAT needs permission to create it.
 5. **Acceptance branch and logs.** Finished branches are merged locally; merge conflicts are skipped and recorded. Each bug gets a JSON record under `.doctor-log/<date>_id_<requirementId>/`.
 
-Open the project's **Run history** to inspect a run. On **Bug board**, open **Awaiting acceptance**, choose **Accepted** or **Rejected**, then click **Submit review**. Rejecting requires feedback and starts rework. Accepting advances the Feishu status through the names configured for the project. The plugin does not merge the MR/PR for you.
+Open the project's **Run history** to inspect a run. On **Bug board**, open **Awaiting acceptance**, choose **Accepted** or **Rejected**, then click **Submit review**. Rejecting requires feedback and starts rework. Accepting advances the Feishu status through the names configured for the project. The plugin does not merge the MR/PR for you. After merging it yourself, use **Clean up worktree…** on the accepted row or in its drawer: after confirmation this removes the local worktree plus the local and remote `fix/bug-<id>` branch, keeping the MR record and logs. The **Accepted** tab also offers **Clean up all worktrees (N)** to clean every worktree still present in the current list at once. Timeline details longer than 500 characters stay collapsed until you click **Show all**.
 
 ## Requirements
 

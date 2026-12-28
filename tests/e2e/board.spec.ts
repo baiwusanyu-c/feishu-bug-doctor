@@ -186,6 +186,43 @@ test.describe('P3 / P3b / P4 · 缺陷工作台与验收抽屉', () => {
     await expect(row).toContainText('已通过');
   });
 
+  test('accepted tab can clean up all worktrees after one confirmation', async ({ page }) => {
+    await gotoApp(page, DEMO_ROUTES.board);
+    await page.getByTestId('group-tab-accepted').click();
+    const bulk = page.getByTestId('cleanup-all-worktrees');
+    await expect(bulk).toBeVisible();
+    await expect(bulk).toContainText('清理全部 worktree（2）');
+    await bulk.click();
+    const dialog = page.getByTestId('confirm-dialog');
+    await expect(dialog).toContainText('清理全部 worktree');
+    await expect(dialog).toContainText('2 个已通过 bug');
+    await page.getByTestId('confirm-dialog-action').click();
+    await expect(dialog).toHaveCount(0);
+    await expect(bulk).toHaveCount(0);
+    await expect(page.getByTestId('cleanup-7897944701')).toHaveCount(0);
+    await expect(page.getByTestId('cleanup-7897944702')).toHaveCount(0);
+    expect(await page.getByTestId('bug-row-7897944702').isVisible()).toBe(true);
+  });
+
+  test('accepted drawer cleanup button sits beside its explanation, not below it', async ({ page }) => {
+    await gotoApp(page, DEMO_ROUTES.board);
+    await page.getByTestId('group-tab-accepted').click();
+    const row = page.locator('[data-bug-key="proj-panda:7897944701"]');
+    await row.locator('.fbd-bug-title-btn').click();
+    const drawer = page.getByTestId('bug-drawer');
+    await expect(drawer).toBeVisible();
+    const button = drawer.getByTestId('drawer-cleanup');
+    await button.scrollIntoViewIfNeeded();
+    const hint = drawer.locator('.fbd-danger-zone > span');
+    const [hintBox, buttonBox] = await Promise.all([hint.boundingBox(), button.boundingBox()]);
+    expect(hintBox).toBeTruthy();
+    expect(buttonBox).toBeTruthy();
+    // Same row: the button overlaps the hint vertically and sits to its right.
+    expect(buttonBox!.y).toBeLessThan(hintBox!.y + hintBox!.height);
+    expect(buttonBox!.y + buttonBox!.height).toBeGreaterThan(hintBox!.y);
+    expect(buttonBox!.x).toBeGreaterThanOrEqual(hintBox!.x + hintBox!.width - 1);
+  });
+
   test('requirement and run pickers are liquid-glass selects with halo focus and glass option lists', async ({
     page,
   }) => {

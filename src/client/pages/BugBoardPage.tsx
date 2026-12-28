@@ -1,4 +1,14 @@
-import { FolderOpen, GitBranch, GitMerge, Info, LockKeyhole, RefreshCw, Search, TriangleAlert } from 'lucide-react';
+import {
+  FolderOpen,
+  GitBranch,
+  GitMerge,
+  Info,
+  LockKeyhole,
+  RefreshCw,
+  Search,
+  Trash2,
+  TriangleAlert,
+} from 'lucide-react';
 import { ActionButton } from '../components/ActionButton';
 import { BugRow } from '../components/BugRow';
 import { Chip } from '../components/Chip';
@@ -285,6 +295,7 @@ export function BugBoardPage({ projectId }: { projectId: string }) {
   const pendingPool = reqId ? (snapshot.pendingPool[reqId] ?? []) : [];
 
   const primaryBugs = bugsForGroup(snapshot, reqId, runScope, group, state.search);
+  const cleanableAccepted = group === 'accepted' ? primaryBugs.filter((bug) => Boolean(bug.worktree)) : [];
   const extraUnfixable =
     group === 'acceptance' ? bugsForGroup(snapshot, reqId, runScope, 'unfixable', state.search) : [];
   const pendingState = reqId ? state.pendingRefresh[reqId] : undefined;
@@ -506,6 +517,17 @@ export function BugBoardPage({ projectId }: { projectId: string }) {
               );
             })}
             <div className="fbd-search-row">
+              {cleanableAccepted.length > 0 && (
+                <ActionButton
+                  tone="clear"
+                  size="sm"
+                  icon={<Trash2 size={13} aria-hidden />}
+                  onClick={() => actions.requestCleanupAll(cleanableAccepted.map((bug) => bug.bugKey))}
+                  data-testid="cleanup-all-worktrees"
+                >
+                  {t('清理全部 worktree（{count}）', { count: cleanableAccepted.length })}
+                </ActionButton>
+              )}
               <div className="fbd-search fbd-search-wide">
                 <AppInput
                   size="sm"

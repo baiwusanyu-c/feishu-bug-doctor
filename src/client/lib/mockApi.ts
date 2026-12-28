@@ -601,20 +601,20 @@ export class MockBugDoctorApi implements BugDoctorApi {
     if (bug.acceptanceStatus !== 'accepted') {
       return { ok: false, bugKey, message: '只有验收通过的 bug 才能清理 worktree。' };
     }
-    if (!bug.mr?.merged) {
-      return { ok: false, bugKey, message: 'MR/PR 尚未合并，worktree 暂时保留。' };
+    if (!bug.worktree) {
+      return { ok: false, bugKey, message: '该 bug 没有登记 worktree（可能已清理）。' };
     }
     bug.worktree = null;
     bug.phases.push({
       id: `${bug.bugId}-cleanup-${bug.phases.length}`,
       timeLabel: '现在',
       title: '清理 worktree',
-      detail: '已移除本地 worktree，分支保留待 MR/PR 合并。',
+      detail: '已删除本地 worktree、本地与远端分支（MR 记录保留）。',
       tone: 'neutral',
     });
     bug.updatedAt = nowIso();
     this.emit();
-    return { ok: true, bugKey, message: 'worktree 已清理，分支保留。' };
+    return { ok: true, bugKey, message: 'worktree 已清理，本地与远端分支已删除。' };
   }
 
   // -------------------------------------------------------------- acceptance

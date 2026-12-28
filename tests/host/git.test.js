@@ -246,6 +246,27 @@ describe('GitOps worktrees (fake exec, never shells out)', () => {
     expect(calls.some((c) => c.args.includes('add'))).toBe(false);
   });
 
+  it('ensureWorktree refuses to adopt a different checked-out branch when reusing a worktree', async () => {
+    const base = await makeTempDir('fbd-git-');
+    const repoDir = path.join(base, 'demo-app');
+    const root = path.join(base, '.fbd-worktrees');
+    const wt = path.join(root, 'demo-app', 'wt-bug-8001');
+    const fs = await import('node:fs/promises');
+    await fs.mkdir(wt, { recursive: true });
+    const { exec } = createExec([
+      { match: (m) => m.key.includes(wt) && m.key.includes('rev-parse --show-toplevel'), stdout: `${wt}\n` },
+      { match: (m) => m.key.includes(wt) && m.key.includes('rev-parse --abbrev-ref HEAD'), stdout: 'fix/bug-9999\n' },
+    ]);
+    const git = new GitOps({ execFileImpl: exec, worktreesRoot: root });
+    await expect(
+      git.ensureWorktree({
+        project: { path: repoDir, title: 'demo-app' },
+        bug: { bugId: '8001', worktree: wt },
+        requirement: { developmentBranch: 'feature/x' },
+      }),
+    ).rejects.toMatchObject({ code: 'worktree_branch_mismatch' });
+  });
+
   it('write guards: amendCommit/merge refuse cwd outside the plugin worktrees root', async () => {
     const base = await makeTempDir('fbd-git-');
     const repoDir = path.join(base, 'demo-app');
@@ -422,6 +443,7 @@ describe('GitOps worktrees (fake exec, never shells out)', () => {
     const fs = await import('node:fs/promises');
     await fs.mkdir(wt, { recursive: true });
     const { exec, calls } = createExec([
+      { match: (m) => m.key.includes(wt) && m.key.includes('rev-parse --abbrev-ref HEAD'), stdout: 'fix/bug-8001\n' },
       { match: 'worktree remove', stdout: '' },
       { match: 'worktree prune', stdout: '' },
       { match: (m) => m.key.includes('commit --amend'), stdout: '' },
@@ -451,6 +473,160 @@ describe('GitOps worktrees (fake exec, never shells out)', () => {
     expect(amended.hash).toBe('hash1');
     const amendCall = calls.find((c) => c.args.includes('--amend'));
     expect(amendCall.args).toEqual(['-C', wt, 'commit', '--amend', '-m', 'fix(ui): 修复[712374811]', '-m', 'body']);
+  });
+
+  it('cleanupWorktree with deleteBranches removes the worktree, local branch, and remote fix branch', async () => {
+    const base = await makeTempDir('fbd-git-');
+    const root = path.join(base, '.fbd-worktrees');
+    const repoDir = path.join(base, 'demo-app');
+    const project = { path: repoDir, title: 'demo-app' };
+    const wt = path.join(root, 'demo-app', 'wt-bug-8001');
+    const fs = await import('node:fs/promises');
+    await fs.mkdir(wt, { recursive: true });
+    const { exec, calls } = createExec([
+      { match: 'worktree remove', stdout: '' },
+      { match: 'worktree prune', stdout: '' },
+      { match: 'show-ref --verify --quiet refs/heads/fix/bug-8001', stdout: '' },
+      { match: 'branch -D fix/bug-8001', stdout: 'Deleted branch fix/bug-8001\n' },
+      { match: 'remote get-url origin', stdout: 'https://github.com/acme/demo-app.git\n' },
+      { match: 'ls-remote --heads origin refs/heads/fix/bug-8001', stdout: 'abc123\trefs/heads/fix/bug-8001\n' },
+      { match: 'push origin --delete fix/bug-8001', stdout: '' },
+    ]);
+    const git = new GitOps({ execFileImpl: exec, worktreesRoot: root });
+    const cleaned = await git.cleanupWorktree({
+      project,
+      worktree: wt,
+      branch: 'fix/bug-8001',
+      deleteBranches: true,
+    });
+    expect(cleaned).toMatchObject({
+      ok: true,
+      localRemoved: true,
+      localBranchDeleted: true,
+      remoteBranchDeleted: true,
+      remoteBranchFound: true,
+    });
+    expect(cleaned.message).toContain('本地与远端分支');
+    expect(calls.some((c) => c.args.join(' ') === `-C ${repoDir} branch -D fix/bug-8001`)).toBe(true);
+    const deleteCall = calls.find((c) => c.args.includes('--delete'));
+    expect(deleteCall.args).toEqual(['-C', repoDir, 'push', 'origin', '--delete', 'fix/bug-8001']);
+  });
+
+  it('cleanupWorktree treats an already-absent remote branch as success and reports remote failure for retry', async () => {
+    const base = await makeTempDir('fbd-git-');
+    const root = path.join(base, '.fbd-worktrees');
+    const repoDir = path.join(base, 'demo-app');
+    const project = { path: repoDir, title: 'demo-app' };
+    const wt = path.join(root, 'demo-app', 'wt-bug-8002');
+    const fs = await import('node:fs/promises');
+    await fs.mkdir(wt, { recursive: true });
+    const absent = createExec([
+      { match: (m) => m.key.includes(wt) && m.key.includes('rev-parse --abbrev-ref HEAD'), stdout: 'fix/bug-8002\n' },
+      { match: 'worktree remove', stdout: '' },
+      { match: 'worktree prune', stdout: '' },
+      { match: 'show-ref --verify --quiet refs/heads/fix/bug-8002', fail: true },
+      { match: 'remote get-url origin', stdout: 'https://github.com/acme/demo-app.git\n' },
+      { match: 'ls-remote --heads origin refs/heads/fix/bug-8002', stdout: '' },
+    ]);
+    const cleaned = await new GitOps({ execFileImpl: absent.exec, worktreesRoot: root }).cleanupWorktree({
+      project,
+      worktree: wt,
+      branch: 'fix/bug-8002',
+      deleteBranches: true,
+    });
+    expect(cleaned).toMatchObject({
+      ok: true,
+      localRemoved: true,
+      localBranchDeleted: false,
+      remoteBranchDeleted: false,
+      remoteBranchFound: false,
+    });
+    expect(absent.calls.some((c) => c.args.includes('--delete'))).toBe(false);
+
+    const wt2 = path.join(root, 'demo-app', 'wt-bug-8003');
+    await fs.mkdir(wt2, { recursive: true });
+    const failed = createExec([
+      { match: (m) => m.key.includes(wt2) && m.key.includes('rev-parse --abbrev-ref HEAD'), stdout: 'fix/bug-8003\n' },
+      { match: 'worktree remove', stdout: '' },
+      { match: 'worktree prune', stdout: '' },
+      { match: 'show-ref --verify --quiet refs/heads/fix/bug-8003', stdout: '' },
+      { match: 'branch -D fix/bug-8003', stdout: '' },
+      { match: 'remote get-url origin', stdout: 'https://github.com/acme/demo-app.git\n' },
+      { match: 'ls-remote --heads origin refs/heads/fix/bug-8003', stdout: 'abc\trefs/heads/fix/bug-8003\n' },
+      { match: 'push origin --delete fix/bug-8003', fail: true, stderr: 'fatal: unable to access remote' },
+    ]);
+    const partial = await new GitOps({ execFileImpl: failed.exec, worktreesRoot: root }).cleanupWorktree({
+      project,
+      worktree: wt2,
+      branch: 'fix/bug-8003',
+      deleteBranches: true,
+    });
+    expect(partial).toMatchObject({ ok: false, localRemoved: true, remoteBranchDeleted: false });
+    expect(partial.message).toContain('分支清理未完成');
+    expect(partial.message).toContain('可再次点击重试');
+  });
+
+  it('cleanupWorktree refuses to delete a branch that is not a plugin bug branch', async () => {
+    const base = await makeTempDir('fbd-git-');
+    const root = path.join(base, '.fbd-worktrees');
+    const repoDir = path.join(base, 'demo-app');
+    const project = { path: repoDir, title: 'demo-app' };
+    const wt = path.join(root, 'demo-app', 'wt-bug-8004');
+    const fs = await import('node:fs/promises');
+    await fs.mkdir(wt, { recursive: true });
+    const { exec, calls } = createExec([
+      { match: 'worktree remove', stdout: '' },
+      { match: 'worktree prune', stdout: '' },
+    ]);
+    const cleaned = await new GitOps({ execFileImpl: exec, worktreesRoot: root }).cleanupWorktree({
+      project,
+      worktree: wt,
+      branch: 'main',
+      deleteBranches: true,
+    });
+    expect(cleaned.ok).toBe(false);
+    expect(cleaned.message).toContain('不是当前 bug 的 fix/bug-* 分支，未删除 worktree');
+    expect(cleaned.localRemoved).toBe(false);
+    expect(calls.some((c) => c.args.includes('remove'))).toBe(false);
+    expect(calls.some((c) => c.args.includes('branch'))).toBe(false);
+    expect(calls.some((c) => c.args.includes('push'))).toBe(false);
+  });
+
+  it('cleanupWorktree refuses before removal when the worktree branch or expected branch does not match', async () => {
+    const base = await makeTempDir('fbd-git-');
+    const root = path.join(base, '.fbd-worktrees');
+    const repoDir = path.join(base, 'demo-app');
+    const project = { path: repoDir, title: 'demo-app' };
+    const wt = path.join(root, 'demo-app', 'wt-bug-8005');
+    const fs = await import('node:fs/promises');
+    await fs.mkdir(wt, { recursive: true });
+    const { exec, calls } = createExec([
+      { match: (m) => m.key.includes(wt) && m.key.includes('rev-parse --abbrev-ref HEAD'), stdout: 'fix/bug-9999\n' },
+    ]);
+    const cleaned = await new GitOps({ execFileImpl: exec, worktreesRoot: root }).cleanupWorktree({
+      project,
+      worktree: wt,
+      branch: 'fix/bug-8005',
+      expectedBranch: 'fix/bug-8005',
+      deleteBranches: true,
+    });
+    expect(cleaned).toMatchObject({ ok: false, localRemoved: false });
+    expect(cleaned.message).toContain('与待清理分支 fix/bug-8005 不一致');
+    expect(calls.some((c) => c.args.includes('remove'))).toBe(false);
+    expect(calls.some((c) => c.args.includes('branch'))).toBe(false);
+    expect(calls.some((c) => c.args.includes('push'))).toBe(false);
+
+    const mismatchExec = createExec([]);
+    const mismatch = await new GitOps({ execFileImpl: mismatchExec.exec, worktreesRoot: root }).cleanupWorktree({
+      project,
+      worktree: wt,
+      branch: 'fix/bug-8005',
+      expectedBranch: 'fix/bug-8006',
+      deleteBranches: true,
+    });
+    expect(mismatch).toMatchObject({ ok: false, localRemoved: false });
+    expect(mismatch.message).toContain('不是当前 bug 的 fix/bug-* 分支');
+    expect(mismatchExec.calls).toHaveLength(0);
   });
 
   it('default worktrees root is <project parent>/.fbd-worktrees/<project title>/wt-bug-<id>', () => {

@@ -347,7 +347,7 @@ export function BugRow({ bug, group: forcedGroup }: BugRowProps) {
                 {t('重试流转')}
               </ActionButton>
             )}
-            {bug.mr?.merged && bug.worktree && (
+            {bug.worktree && (
               <ActionButton
                 tone="clear"
                 size="sm"

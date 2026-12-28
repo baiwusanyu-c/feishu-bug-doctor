@@ -167,7 +167,6 @@ export function buildFixPrompt({
     defectDetails: formatDefectDetails(defect),
     attachments: formatAttachments(attachments),
     selfCheckChecklist: getSelfCheckChecklist(),
-    trellisStatus: '通过（请按项目 .trellis 状态机执行：创建任务 + PRD → 读规范 → 实现 → 自检 → 归档）',
     reworkModeLabel: feedback ? '验收不通过反馈' : note ? '补充说明' : '未提供说明',
     reworkNote: feedback || note || '（无）',
     reworkCount: String(bug?.reworkCount ?? 0),

@@ -14,6 +14,7 @@ import { evaluateDefects, planRunFromEntries, bugFromDefect } from './phases/pul
 import { validateCommitMessage, normalizeCommitMessage, validateCommitSeries } from './phases/commit.js';
 import { isNonProductionOnlyChange } from './phases/change-scope.js';
 import { mergeAcceptance } from './phases/merge-accept.js';
+import { SESSION_FORK_AFTER_REWORKS } from './phases/fix-session.js';
 import { buildFixPrompt, buildMergeConflictPrompt } from './prompts.js';
 import { buildLogDoc, joinNotes } from './docbuilder.js';
 import { makePhase } from './util/phase.js';
@@ -1213,10 +1214,6 @@ export class Runner {
           onSession: async (sessionId) => {
             await this._patchBug(bugKey, (b) => {
               b.sessionId = sessionId;
-              b.phases = [
-                ...(b.phases ?? []),
-                makePhase({ ...this._phaseInput('DSH 会话已创建', `session ${sessionId}`, 'neutral') }),
-              ];
             });
           },
         });
@@ -1239,6 +1236,25 @@ export class Runner {
             b.sessionId = launched.sessionId;
           });
         }
+        // Record what actually happened to the conversation. Reuse is the normal path for
+        // rework / continue-fix; only a bug reworked more than 10 times gets a forked session.
+        const reworkCount = Number(liveBeforePrompt?.reworkCount ?? 0);
+        await this._patchBug(bugKey, (b) => {
+          let title = null;
+          let detail = `session ${launched.sessionId}`;
+          if (launched.sessionReused) {
+            title = '复用 DSH 会话';
+            detail = `session ${launched.sessionId} · 返工 ×${reworkCount} · 沿用同一会话继续修复`;
+          } else if (launched.sessionForked) {
+            title = 'DSH 会话已分叉';
+            detail = `session ${launched.sessionId} · 基于 session ${launched.forkedFrom ?? '—'} 分叉（返工 ×${reworkCount} > ${SESSION_FORK_AFTER_REWORKS}）`;
+          } else if (liveBeforePrompt?.sessionId !== launched.sessionId) {
+            title = 'DSH 会话已创建';
+          }
+          if (title) {
+            b.phases = [...(b.phases ?? []), makePhase({ ...this._phaseInput(title, detail, 'neutral') })];
+          }
+        });
       }
 
       // 4) outcome + self-check gate
@@ -1776,14 +1792,22 @@ export class Runner {
     if (bug.acceptanceStatus !== 'accepted') {
       return { ok: false, bugKey, message: '只有验收通过的 bug 才能清理 worktree。' };
     }
-    // Try to refresh the MR merged flag before blocking the cleanup.
+    if (this.active.has(bugKey) || ['queued', 'fixing', 'self_check'].includes(bug.status)) {
+      return { ok: false, bugKey, message: '缺陷正在修复中，不能清理 worktree。' };
+    }
+    if (!bug.worktree) {
+      return { ok: false, bugKey, message: '该 bug 没有登记 worktree（可能已清理）。' };
+    }
+    // The local `mr.merged` flag can be stale: the plugin creates the MR/PR, the user merges it
+    // outside the UI, and nothing polls that state. Refresh it right here on the cleanup attempt
+    // (the UI no longer pre-disables the button on the stale flag).
     if (bug.mr && !bug.mr.merged && this.review && typeof this.review.checkMerged === 'function') {
       try {
         const req = this._getReq(bug.requirementId);
         const project = req ? this._getProject(req.projectId) : null;
         if (req && project) {
-          const merged = await this.review.checkMerged({ project, requirement: req, bug });
-          if (merged) {
+          const mergedNow = await this.review.checkMerged({ project, requirement: req, bug });
+          if (mergedNow) {
             await this._patchBug(bugKey, (b) => {
               if (b.mr) b.mr = { ...b.mr, merged: true };
             });
@@ -1794,27 +1818,64 @@ export class Runner {
         /* best effort */
       }
     }
-    if (!bug.mr?.merged) {
-      return { ok: false, bugKey, message: 'MR/PR 尚未合并，worktree 暂时保留。' };
-    }
-    if (!bug.worktree) {
-      return { ok: false, bugKey, message: '该 bug 没有登记 worktree（可能已清理）。' };
-    }
+    // Cleanup is an explicit, confirmed user action: an unmerged MR does not silently keep the
+    // worktree forever. The confirmation dialog warns that the remote branch is removed too.
     const req = this._getReq(bug.requirementId);
     const project = req ? this._getProject(req.projectId) : null;
     if (!project) return { ok: false, bugKey, message: '项目记录不存在，无法清理。' };
-    const result = await this.git.cleanupWorktree({ project, worktree: bug.worktree });
+    // Only this bug's own branch may be deleted. If the worktree/branch record drifted (e.g. an
+    // agent switched branches), refuse before deleting anything instead of touching another branch.
+    const expectedBranch = `fix/bug-${bug.bugId}`;
+    if (bug.branch && bug.branch !== expectedBranch) {
+      return {
+        ok: false,
+        bugKey,
+        message: `缺陷记录的修复分支 ${bug.branch} 不是预期的 ${expectedBranch}，未清理 worktree。`,
+      };
+    }
+    if (typeof this.git.currentBranch === 'function') {
+      try {
+        const current = await this.git.currentBranch(bug.worktree);
+        if (current && current !== expectedBranch) {
+          return {
+            ok: false,
+            bugKey,
+            message: `worktree 当前位于分支 ${current}，与修复分支 ${expectedBranch} 不一致，未清理。`,
+          };
+        }
+      } catch {
+        /* the git layer re-checks the checkout branch before removing anything */
+      }
+    }
+    const result = await this.git.cleanupWorktree({
+      project,
+      worktree: bug.worktree,
+      branch: expectedBranch,
+      expectedBranch,
+      deleteBranches: true,
+    });
     if (result.ok) {
       await this._patchBug(bugKey, (b) => {
         b.worktree = null;
+        b.worktreeCleanedAt = this._nowIso();
         b.phases = [
           ...(b.phases ?? []),
           makePhase({
-            ...this._phaseInput('清理 worktree', '已移除本地 worktree，分支保留待 MR/PR 合并。', 'neutral'),
+            ...this._phaseInput('清理 worktree', `${result.message || 'worktree 已清理。'} · MR 记录保留`, 'neutral'),
           }),
         ];
       });
-      return { ok: true, bugKey, message: 'worktree 已清理，分支保留。' };
+      return { ok: true, bugKey, message: result.message || 'worktree 与本地/远端分支已清理。' };
+    }
+    if (result.localRemoved) {
+      await this._patchBug(bugKey, (b) => {
+        b.phases = [
+          ...(b.phases ?? []),
+          makePhase({
+            ...this._phaseInput('清理 worktree 未完成', result.message || '分支清理失败，可重试', 'warn'),
+          }),
+        ];
+      });
     }
     return { ok: false, bugKey, message: result.message || '清理 worktree 失败' };
   }

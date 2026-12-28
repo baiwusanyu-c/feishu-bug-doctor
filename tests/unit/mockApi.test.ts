@@ -1,6 +1,12 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { MockBugDoctorApi } from '../../src/client/lib/mockApi';
-import { DEMO_BUG_KEY, DEMO_PROJECT_ID, DEMO_REQ_ID, DEMO_RUN_KEY } from '../../src/client/lib/fixtures';
+import {
+  createDemoSnapshot,
+  DEMO_BUG_KEY,
+  DEMO_PROJECT_ID,
+  DEMO_REQ_ID,
+  DEMO_RUN_KEY,
+} from '../../src/client/lib/fixtures';
 import { BugDoctorApiError } from '../../src/client/types';
 
 describe('MockBugDoctorApi (the stateful contract used by Storybook/Playwright)', () => {
@@ -117,14 +123,19 @@ describe('MockBugDoctorApi (the stateful contract used by Storybook/Playwright)'
     expect(api.getCurrentSnapshot().bugs.some((bug) => bug.bugId === '7897944713')).toBe(false);
   });
 
-  it('cleanupWorktree is gated on accepted + merged and then removes only the worktree', async () => {
+  it('cleanupWorktree is gated on accepted and works even when the local merged flag is stale', async () => {
     const waiting = await api.cleanupWorktree(DEMO_BUG_KEY);
     expect(waiting.ok).toBe(false);
-    const acceptedMerged = 'proj-panda:7897944701';
-    const before = await api.getBug(acceptedMerged);
-    const result = await api.cleanupWorktree(acceptedMerged);
+    const acceptedStale = 'proj-panda:7897944701';
+    const snapshot = createDemoSnapshot();
+    const acceptedBug = snapshot.bugs.find((bug) => bug.bugKey === acceptedStale);
+    if (!acceptedBug?.mr) throw new Error('fixture bug has no MR');
+    acceptedBug.mr = { ...acceptedBug.mr, merged: false };
+    const staleApi = new MockBugDoctorApi(snapshot);
+    const before = await staleApi.getBug(acceptedStale);
+    const result = await staleApi.cleanupWorktree(acceptedStale);
     expect(result.ok).toBe(true);
-    const after = await api.getBug(acceptedMerged);
+    const after = await staleApi.getBug(acceptedStale);
     expect(after.worktree).toBeNull();
     expect(after.branch).toBe(before.branch);
   });

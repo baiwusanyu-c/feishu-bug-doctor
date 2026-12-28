@@ -87,6 +87,7 @@ export interface AppActions {
 
   requestAbort(bugKey: string): void;
   requestCleanup(bugKey: string): void;
+  requestCleanupAll(bugKeys: string[]): void;
   requestRemoveProject(id: string): void;
   requestRemoveRequirement(id: string): void;
   requestDeleteTrigger(id: string): void;
@@ -301,11 +302,25 @@ export function useAppController(api: BugDoctorApi, options: UseAppControllerOpt
           const bug = findBugInState(snap, action.bugKey);
           return {
             title: t('清理 worktree？'),
-            description: t('将删除 {path} 目录；分支 fix/bug-{id} 与 MR 记录会保留。确认 MR 已合并后再清理。', {
-              path: bug?.worktree ?? '—',
-              id: bug?.bugId ?? '',
-            }),
-            confirmLabel: t('清理 worktree'),
+            description: t(
+              '将删除本地 worktree {path}，并删除本地与远端分支 fix/bug-{id}；MR 记录与日志保留。请确认 MR 已合并；操作不可撤销。',
+              {
+                path: bug?.worktree ?? '—',
+                id: bug?.bugId ?? '',
+              },
+            ),
+            confirmLabel: t('确认清理'),
+            tone: 'danger',
+          };
+        }
+        case 'cleanupAllWorktrees': {
+          return {
+            title: t('清理全部 worktree？'),
+            description: t(
+              '将清理 {count} 个已通过 bug 的本地 worktree、本地分支与远端 fix/bug-* 分支；MR 记录与日志保留。请确认相关 MR 已合并；操作不可撤销。',
+              { count: action.bugKeys.length },
+            ),
+            confirmLabel: t('确认清理全部'),
             tone: 'danger',
           };
         }
@@ -680,6 +695,11 @@ export function useAppController(api: BugDoctorApi, options: UseAppControllerOpt
 
       requestAbort: (bugKey) => openConfirm({ type: 'abortFix', bugKey }),
       requestCleanup: (bugKey) => openConfirm({ type: 'cleanupWorktree', bugKey }),
+      requestCleanupAll: (bugKeys) => {
+        const keys = [...new Set(bugKeys.filter((key) => typeof key === 'string' && key))];
+        if (keys.length === 0) return;
+        openConfirm({ type: 'cleanupAllWorktrees', bugKeys: keys });
+      },
       requestRemoveProject: (projectId) => openConfirm({ type: 'removeProject', projectId }),
       requestRemoveRequirement: (requirementId) => openConfirm({ type: 'removeRequirement', requirementId }),
       requestDeleteTrigger: (triggerId) => openConfirm({ type: 'deleteTrigger', triggerId }),
@@ -710,6 +730,43 @@ export function useAppController(api: BugDoctorApi, options: UseAppControllerOpt
                 const result = await api.cleanupWorktree(action.bugKey);
                 if (result.ok) toast.success(t('worktree 已清理'), { description: result.message });
                 else toast.error(t('暂时不能清理 worktree'), { description: result.message });
+                break;
+              }
+              case 'cleanupAllWorktrees': {
+                let ok = 0;
+                const failures: { label: string; message: string }[] = [];
+                for (const bugKey of action.bugKeys) {
+                  try {
+                    const result = await api.cleanupWorktree(bugKey);
+                    if (result.ok) ok += 1;
+                    else {
+                      failures.push({
+                        label: `#${bugKey.split(':').pop() ?? bugKey}`,
+                        message: result.message,
+                      });
+                    }
+                  } catch (error) {
+                    failures.push({
+                      label: `#${bugKey.split(':').pop() ?? bugKey}`,
+                      message: messageOf(error),
+                    });
+                  }
+                }
+                if (failures.length === 0) {
+                  toast.success(t('已清理 {count} 个 worktree', { count: ok }), {
+                    description: t('本地与远端分支已删除，MR 记录与日志保留。'),
+                  });
+                } else {
+                  const first = failures[0];
+                  const reason = first ? `${first.label} ${first.message}` : t('操作没有完成');
+                  const description = t('已清理 {ok} 个，{failed} 个失败：{reason}', {
+                    ok,
+                    failed: failures.length,
+                    reason,
+                  });
+                  if (ok === 0) toast.error(t('没有清理任何 worktree'), { description });
+                  else toast.error(t('部分 worktree 未清理'), { description });
+                }
                 break;
               }
               case 'deleteTrigger':

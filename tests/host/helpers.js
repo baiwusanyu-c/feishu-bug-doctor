@@ -23,7 +23,7 @@ export class FakeGitOps {
     this.mergeResult = { merged: true, conflict: false, message: '' };
     this.failPush = 0;
     this.failAmend = false;
-    this.cleanupResult = { ok: true, message: 'worktree 已清理，分支保留。' };
+    this.cleanupResult = { ok: true, message: 'worktree 已清理，本地与远端分支已删除。' };
     /** Set to a string[] to enable the Runner's non-production-only change gate. */
     this.changedFilesResult = null;
     this.changedFilesError = null;
@@ -105,8 +105,8 @@ export class FakeGitOps {
     return { ok: true, message: `验收分支 worktree 已是最新` };
   }
 
-  async cleanupWorktree({ worktree }) {
-    this.calls.push(['cleanupWorktree', { worktree }]);
+  async cleanupWorktree({ worktree, branch = null, deleteBranches = false }) {
+    this.calls.push(['cleanupWorktree', { worktree, branch, deleteBranches }]);
     this.worktrees.delete(worktree);
     return { ...this.cleanupResult };
   }
@@ -235,6 +235,7 @@ export class FakeFeishu {
 export class FakeReview {
   constructor() {
     this.calls = [];
+    this.checkMergedCalls = [];
     this.checkMergedResult = false;
   }
 
@@ -250,7 +251,8 @@ export class FakeReview {
     };
   }
 
-  async checkMerged() {
+  async checkMerged(args) {
+    this.checkMergedCalls.push(args);
     return this.checkMergedResult;
   }
 }

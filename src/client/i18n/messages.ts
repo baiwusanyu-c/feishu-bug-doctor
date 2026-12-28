@@ -421,13 +421,21 @@ export const en = {
   还没有开始修复: 'Fixing has not started',
   '这是需求级待修复池里的 bug：飞书状态「待处理」，没有 worktree、没有诊治日志。关闭抽屉后，点它所在行的「立即诊治」只修这一个 bug，不启动整轮。':
     'This bug is from the live pending pool: it is Pending in Feishu and has no worktree or fix log. Close the drawer, then click Fix now on its row to fix just this bug, not a full run.',
-  '验收通过且 MR 已合并，可清理 worktree；分支保留。':
-    'Accepted and the MR is merged. You can clean up the worktree; the branch is kept.',
-  '验收通过；MR 合并后可清理 worktree，分支保留。':
-    'Accepted. Once the MR is merged you can clean up the worktree; the branch is kept.',
-  '清理只删除 worktree 目录；分支保留。验收通过且 MR 合并后才可清理。':
-    'Cleanup removes only the worktree directory; the branch is kept. You can clean it up after acceptance and MR merge.',
+  '清理会删除本地 worktree、本地分支与远端 fix/bug-{id} 分支，MR 记录保留；请确认 MR 已合并，操作不可撤销。':
+    'Cleanup deletes the local worktree, the local branch, and the remote fix/bug-{id} branch; the MR record is kept. Confirm the MR is merged first; this cannot be undone.',
+  '验收通过后可清理本地 worktree 与本地/远端 fix/bug-{id} 分支；清理前会再次确认。':
+    'After acceptance you can clean up the local worktree and the local/remote fix/bug-{id} branch; you will be asked to confirm first.',
   '清理 worktree…': 'Clean up worktree…',
+  '清理全部 worktree（{count}）': 'Clean up all worktrees ({count})',
+  '清理全部 worktree？': 'Clean up all worktrees?',
+  '将清理 {count} 个已通过 bug 的本地 worktree、本地分支与远端 fix/bug-* 分支；MR 记录与日志保留。请确认相关 MR 已合并；操作不可撤销。':
+    'This cleans up the local worktrees, local branches, and remote fix/bug-* branches for {count} accepted bugs. MR records and logs are kept. Confirm the related MRs are merged first; this cannot be undone.',
+  确认清理全部: 'Confirm cleanup all',
+  '已清理 {count} 个 worktree': 'Cleaned up {count} worktrees',
+  '本地与远端分支已删除，MR 记录与日志保留。': 'Local and remote branches were deleted; MR records and logs are kept.',
+  '部分 worktree 未清理': 'Some worktrees were not cleaned up',
+  '没有清理任何 worktree': 'No worktrees were cleaned up',
+  '已清理 {ok} 个，{failed} 个失败：{reason}': 'Cleaned {ok}, failed {failed}: {reason}',
   '无法修复的记录已写入 not-completed；补充说明后会用同一 worktree 重试。':
     'The failed attempt is recorded as not-completed. Add a note to retry in the same worktree.',
   '上次飞书流转没有成功：{message}。本地日志不受影响。':
@@ -569,9 +577,10 @@ export const en = {
     'This cancels the fix session. Uncommitted changes stay in the worktree. The bug is marked Interrupted and can be retried later.',
   终止诊治: 'Stop fix',
   '清理 worktree？': 'Clean up worktree?',
-  '将删除 {path} 目录；分支 fix/bug-{id} 与 MR 记录会保留。确认 MR 已合并后再清理。':
-    'This deletes the {path} directory. The branch fix/bug-{id} and MR record are kept. Only clean up after the MR is merged.',
+  '将删除本地 worktree {path}，并删除本地与远端分支 fix/bug-{id}；MR 记录与日志保留。请确认 MR 已合并；操作不可撤销。':
+    'This deletes the local worktree at {path} and the local and remote branch fix/bug-{id}. The MR record and logs are kept. Confirm the MR is merged first; this cannot be undone.',
   '清理 worktree': 'Clean up worktree',
+  确认清理: 'Confirm cleanup',
   '删除这条触发规则？': 'Delete this schedule?',
   '将删除「{name}」。已产生的运行记录与日志不会受影响。':
     'This deletes "{name}". Existing run records and logs are kept.',
@@ -681,6 +690,8 @@ export const en = {
   未知错误: 'Unknown error',
   '收起说明 ▴': 'Collapse summary ▴',
   '展开说明 ▾': 'Expand summary ▾',
+  展开全部: 'Show all',
+  收起: 'Collapse',
   '还没有阶段记录。拉单只完成了发现；开始诊治后会按 worktree → 会话 → 自检 → 提交 → MR 依次出现。':
     'No steps recorded yet. Pulling only finds bugs; fixing adds worktree → session → self-check → commit → MR as each step happens.',
   诊治时间线: 'Fix timeline',
