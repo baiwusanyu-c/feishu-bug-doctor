@@ -19,7 +19,7 @@ describe('ActionButton (semantic glass wrapper)', () => {
     const button = screen.getByRole('button', { name: '移出项目' });
     expect(button.className).toContain('fbd-gbtn');
     expect(button.className).toContain('fbd-gbtn-danger');
-    expect(button.className).toContain('bg-[#d92d20]');
+    expect(button.className).toContain('bg-[var(--fbd-danger-solid)]');
     expect(button.className).toContain('text-white');
     expect(button.querySelector('.fbd-gbtn-label')?.textContent).toBe('移出项目');
   });

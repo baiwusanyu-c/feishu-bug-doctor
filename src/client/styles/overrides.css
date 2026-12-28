@@ -150,9 +150,10 @@
   letter-spacing: 0.005em;
 }
 
-/* Filled / glass buttons only dim slightly on hover and press. Do not repaint their background,
-   add a shadow or transform the host: the liquid-glass canvas already owns the rim/tint, and a
-   second CSS background flickers and leaks blue/red outside the glass. */
+/* Filled / glass buttons keep the engine's light and motion. In light mode they may dim
+   slightly on hover; dark mode uses the token hover fill instead so the label stays above
+   the contrast target. Do not add a shadow or transform on the host: the glass canvas owns
+   the rim/tint, and a second CSS background would flicker outside it. */
 .fbd-root .fbd-gbtn:hover:not(:disabled),
 .fbd-scope .fbd-gbtn:hover:not(:disabled) {
   opacity: 0.88;
@@ -161,6 +162,27 @@
 .fbd-root .fbd-gbtn:active:not(:disabled),
 .fbd-scope .fbd-gbtn:active:not(:disabled) {
   opacity: 0.74;
+}
+
+/* In dark mode an opacity fade pushes filled labels and glass edges below the
+   contrast target. Use the token's hover fill and let the glass layer provide
+   the lift instead of fading the whole control. */
+body[data-ds-dark-theme] .fbd-root .fbd-gbtn:is(:hover, :active):not(:disabled),
+body[data-ds-dark-theme] .fbd-scope .fbd-gbtn:is(:hover, :active):not(:disabled),
+.fbd-root[data-appearance='dark'] .fbd-gbtn:is(:hover, :active):not(:disabled),
+.fbd-scope[data-appearance='dark'] .fbd-gbtn:is(:hover, :active):not(:disabled),
+[data-appearance='dark'] .fbd-root .fbd-gbtn:is(:hover, :active):not(:disabled),
+[data-appearance='dark'] .fbd-scope .fbd-gbtn:is(:hover, :active):not(:disabled) {
+  opacity: 1;
+}
+
+body[data-ds-dark-theme] .fbd-root .fbd-gbtn-primary:hover:not(:disabled),
+body[data-ds-dark-theme] .fbd-scope .fbd-gbtn-primary:hover:not(:disabled),
+.fbd-root[data-appearance='dark'] .fbd-gbtn-primary:hover:not(:disabled),
+.fbd-scope[data-appearance='dark'] .fbd-gbtn-primary:hover:not(:disabled),
+[data-appearance='dark'] .fbd-root .fbd-gbtn-primary:hover:not(:disabled),
+[data-appearance='dark'] .fbd-scope .fbd-gbtn-primary:hover:not(:disabled) {
+  background-color: var(--fbd-btn-primary-bg-hover);
 }
 
 .fbd-gbtn > span {
@@ -3156,6 +3178,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 24px;
   min-height: 64px;
 }
@@ -3198,7 +3221,7 @@
 .fbd-home-actions {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   flex: none;
 }
 
@@ -3451,9 +3474,60 @@
   flex: none;
 }
 
+.fbd-header-link {
+  width: 40px;
+  padding: 0;
+  gap: 0;
+}
+
+.fbd-header-link .fbd-header-mark {
+  display: block;
+  width: 18px;
+  height: 18px;
+}
+
+.fbd-header-link .fbd-header-mark-x {
+  width: 16px;
+  height: 16px;
+}
+
 .fbd-theme-trigger {
   padding-inline: 14px;
   font-size: 12.5px;
+  transition:
+    border-color 160ms ease,
+    background-color 160ms ease,
+    box-shadow 160ms ease;
+}
+
+/* Once GlassLayer has drawn it clears the host's border and box-shadow with
+   !important. Draw the persistent open/hover halo as a sibling ring instead
+   of fighting the material with another !important. */
+.fbd-theme-trigger[aria-expanded='true']::after,
+.fbd-root .fbd-header-link:hover::after,
+.fbd-scope .fbd-header-link:hover::after {
+  content: '';
+  position: absolute;
+  inset: -4px;
+  border: 1px solid var(--fbd-focus-line);
+  border-radius: 999px;
+  box-shadow: 0 0 0 4px var(--fbd-focus-halo);
+  pointer-events: none;
+}
+
+.fbd-theme-menu {
+  min-width: 190px;
+}
+
+.fbd-theme-option.is-selected {
+  background: var(--fbd-brand-bg);
+  color: var(--dsw-alias-brand-primary);
+  font-weight: 600;
+}
+
+.fbd-theme-menu .fbd-theme-option:not(.is-selected)[data-highlighted] {
+  background: var(--fbd-focus-weak);
+  color: var(--dsw-alias-brand-primary);
 }
 
 .fbd-theme-label {
@@ -3503,19 +3577,15 @@
   }
 
   .fbd-home-actions {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
     width: 100%;
   }
 
   .fbd-home-actions .fbd-gbtn {
-    flex: 1 1 0;
+    flex: 0 0 auto;
     min-width: 0;
-  }
-
-  .fbd-home-actions .fbd-theme-trigger {
-    grid-column: 1 / -1;
-    justify-self: start;
   }
 
   .fbd-home-brief {

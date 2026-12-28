@@ -38,27 +38,27 @@ colors:
   glassInput: 'rgba(255, 255, 255, 0.52)'
   choiceSurface: 'rgba(255, 255, 255, 0.72)'
   choiceBorder: '#c7d5e8'
-  darkBackground: '#0a111f'
-  darkSurface: '#121c2e'
-  darkSurfaceMuted: '#18263c'
-  darkOverlay: '#162136'
-  darkBorder: '#243650'
-  darkBorderStrong: '#384e6b'
-  darkText: '#eef5ff'
-  darkTextSecondary: '#b7c7db'
-  darkTextCaption: '#8a9bb3'
-  darkPrimary: '#86a8ff'
+  darkBackground: '#0b1424'
+  darkSurface: '#142238'
+  darkSurfaceMuted: '#1d2d45'
+  darkOverlay: '#1c2c44'
+  darkBorder: '#334b67'
+  darkBorderStrong: '#587797'
+  darkText: '#f2f7ff'
+  darkTextSecondary: '#c3d2e5'
+  darkTextCaption: '#9fb3cc'
+  darkPrimary: '#9bb9ff'
   darkOnPrimary: '#ffffff'
   darkSuccess: '#75e0a7'
   darkWarning: '#fec84b'
   darkError: '#fda29b'
-  darkInfo: '#b2ccff'
-  darkGlassPanel: 'rgba(19, 32, 53, 0.62)'
-  darkGlassPanelStrong: 'rgba(24, 38, 62, 0.84)'
-  darkGlassBorder: 'rgba(255, 255, 255, 0.12)'
-  darkGlassInput: 'rgba(255, 255, 255, 0.05)'
-  darkChoiceSurface: 'rgba(255, 255, 255, 0.045)'
-  darkChoiceBorder: 'rgba(139, 166, 209, 0.38)'
+  darkInfo: '#c1d4ff'
+  darkGlassPanel: 'rgba(21, 36, 58, 0.88)'
+  darkGlassPanelStrong: 'rgba(26, 42, 67, 0.97)'
+  darkGlassBorder: 'rgba(170, 198, 237, 0.36)'
+  darkGlassInput: '#0e192b'
+  darkChoiceSurface: '#1d2d45'
+  darkChoiceBorder: '#5b789b'
 typography:
   pageTitle:
     fontFamily: 'Segoe UI, Microsoft YaHei, PingFang SC, system-ui, sans-serif'
@@ -166,6 +166,8 @@ Bug 医生是一个运行在 DeepSeek Harness Web GUI 中的插件：它把飞�
 
 **暗色（`body[data-ds-dark-theme]`）**：不是把亮色反过来，而是把冷雾蓝的蓝调沉到墨蓝底 `{colors.darkBackground}`，面板 `{colors.darkSurface}` / `{colors.darkSurfaceMuted}`，边框 `{colors.darkBorder}` / `{colors.darkBorderStrong}`。正文 `{colors.darkText}`、次文字 `{colors.darkTextSecondary}`、说明 `{colors.darkTextCaption}`。品牌色提亮为 `{colors.darkPrimary}`，成功/警告/错误也分别提亮。
 
+**暗色边界（2026-12-28 审批稿）**：暗色块同时写入 `--glass-tint: #1b2d48`，把所有 clear glass 固定在 dark tone，避免同一页混出 light tone 的输入框 / 按钮。可操作控件的边线统一用 `--fbd-glass-btn-border`（`#5c7a9e`，对卡片 3.60:1），强边框 `--dsw-alias-border-l2` 为 `#587797`（3.42:1）；说明文字 `#9fb3cc`（7.44:1）、静默文字 `#879ab4`（5.56:1）。主按钮 `--fbd-btn-primary-bg` 为 `#3157e3`（hover `#3b61e6`），危险按钮 `--fbd-danger-solid` 为 `#c43229`。这些值对暗色背景的对比度目标为正文 ≥ 4.5:1、控件边界与焦点 ≥ 3:1。亮色调色板不变。
+
 **语义色**（两套模式的对应值都在 `src/client/styles/artideck-tokens.css`）：
 
 | 语义     | 亮色前景 / 底 / 边                                               | 暗色前景                   |
@@ -191,7 +193,7 @@ Bug 医生是一个运行在 DeepSeek Harness Web GUI 中的插件：它把飞�
 
 ## Layout
 
-内容容器最大宽 **1120px** 居中；页面左右留白 36px（≤1080px 为 22px，窄屏 18px）。页面结构统一为：`PageHeader`（面包屑胶囊 → H1 → 副标题/meta → 操作区：主题菜单、语言、页面动作）→ 页签 → 内容。**一行只用一个控件高度**：工具栏 40px（GlassButton md / 主题菜单），含 GlassSelect / GlassInput 的行 48px（lg），列表内小操作 32px（sm）；不要用 `h-*` / `scale-*` 硬改玻璃控件高度。相邻玻璃按钮间距 ≥8px，相关的一组用 `GlassButtonGroup`。
+内容容器最大宽 **1120px** 居中；页面左右留白 36px（≤1080px 为 22px，窄屏 18px）。页面结构统一为：`PageHeader`（面包屑胶囊 → H1 → 副标题/meta → 操作区：主题菜单、语言、GitHub、X、页面动作）→ 页签 → 内容。五个顶层页头（首页 hero 与四个内页 PageHeader）共用 `HeaderExternalLinks`；首页 `.fbd-home-top` 常开 flex-wrap，宽度不足时动作组整体换行；≤760px 主题 / 语言 / GitHub / X 一行，设置 / 关联项目下一行。**一行只用一个控件高度**：工具栏 40px（GlassButton md / 主题菜单），含 GlassSelect / GlassInput 的行 48px（lg），列表内小操作 32px（sm）；不要用 `h-*` / `scale-*` 硬改玻璃控件高度。相邻玻璃按钮间距 ≥8px，相关的一组用 `GlassButtonGroup`。
 
 间距刻度是 4 / 8 / 12 / 16 / 24 / 36 的 4px 网格；卡片 padding 16–18px；卡片圆角 `{rounded.card}`；弹窗 `{rounded.dialog}`。布局在 1440、1024 与 390px 宽都能用，390px 不出现横向滚动；页头操作区可以换行。设置页为左侧分区导航 + 右侧 2 列字段网格，窄屏折叠为一列。
 
@@ -211,8 +213,9 @@ Bug 医生是一个运行在 DeepSeek Harness Web GUI 中的插件：它把飞�
 
 ## Components
 
+- **页头外链（`HeaderExternalLinks`）**：GitHub → `https://github.com/baiwusanyu-c/feishu-bug-doctor`，X → `https://x.com/baiwusanyu`；只用图标（GitHub 18px / X 16px）的 40×40 GlassButton asChild 外链，`aria-label` + `title`，`target="_blank"` + `rel="noreferrer"`，就在语言之后、当前页动作之前。
 - **GlassSelect（`GlassSelect`）**：`label` 是给辅具的名字（可在字段内以 sr-only 形式隐藏）；`triggerId` 指向外部 `<label>`；48px 主表单尺寸，状态映射里的紧凑选择器为 32px、开发主分支选择器为 36px。触发器和选项列表共享同一个 `GlassPopup` 的折射和 spring。**触发规则弹窗的「规则类型」必须和状态名映射使用同一个 GlassSelect**，不要再出现原生 `<select>`。选项 hover/selected 使用品牌色文字 + `--fbd-brand-bg`，焦点用 `--fbd-focus-line` halo。
-- **弹出层**：`GlassDialog` 的遮罩只读 token；`GlassDialog` 的玻璃底色来自库的 `--glass-tint`。`GlassDropdownMenu` 的触发器和菜单分别 popup；主题菜单的三个选项是 `role="menuitemradio"` + `aria-checked`。
+- **弹出层**：`GlassDialog` 的遮罩只读 token；`GlassDialog` 的玻璃底色来自库的 `--glass-tint`。`GlassDropdownMenu` 的触发器和菜单分别 popup；主题菜单的三个选项是 `role="menuitemradio"` + `aria-checked`，选中行用 `--fbd-brand-bg`。主题菜单用 anchored 展开（不写 `over="center"`），`collisionPadding` 为 12；打开时 trigger 留在原处，展开态与页头外链 hover 的品牌环用 `::after` 绘制（GlassLayer 的 `[data-glass-ready]` 会清掉 host 的 border / box-shadow）。
 - **选择列表行（`.fbd-import-item`）**：可勾选的等待导入需求行必须有可辨识的边界：`--fbd-choice-bg` 底、`--fbd-choice-border` 1px 边、`--fbd-choice-shadow` 内高光。选中时切到品牌边 + `--fbd-brand-bg`；每行内是 18px、6px 圆角的原生 checkbox（用 token 着色 + SVG 勾），禁用行降低透明度但不丢选中状态。
 - **按钮**：`ActionButton` 包装真正的 `GlassButton`。主色 `tone="primary"`、危险 `tone="danger"` 用 tinted material；`clear` 用于次要操作。`fbd-gbtn-danger` 的底色取 `--fbd-danger-solid`。最小 32px 高，文本永远不换行。
 - **芯片**：Chip 语义色见 `--fbd-*-fg/bg/border`；待验收用黄、通过用绿、无法修复用红、已忽略用中性灰。

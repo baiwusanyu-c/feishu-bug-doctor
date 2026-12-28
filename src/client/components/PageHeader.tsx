@@ -3,6 +3,7 @@ import { ChevronRight } from 'lucide-react';
 import { useApp } from '../state/AppContext';
 import { useI18n } from '../i18n';
 import { BugDoctorMark } from './BugDoctorMark';
+import { HeaderExternalLinks } from './HeaderExternalLinks';
 import { LanguageSwitch } from './LanguageSwitch';
 import { ThemeMenu } from './ThemeMenu';
 
@@ -53,6 +54,7 @@ export function PageHeader({ context, title, subtitle, meta, actions }: PageHead
         <div className="fbd-page-head-actions">
           <ThemeMenu />
           <LanguageSwitch />
+          <HeaderExternalLinks />
           {actions}
         </div>
       </div>

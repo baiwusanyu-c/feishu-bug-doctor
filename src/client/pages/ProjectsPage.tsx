@@ -3,6 +3,7 @@ import { ActionButton } from '../components/ActionButton';
 import { BugDoctorMark } from '../components/BugDoctorMark';
 import { Chip } from '../components/Chip';
 import { EmptyState } from '../components/EmptyState';
+import { HeaderExternalLinks } from '../components/HeaderExternalLinks';
 import { LanguageSwitch } from '../components/LanguageSwitch';
 import { ThemeMenu } from '../components/ThemeMenu';
 import { useApp } from '../state/AppContext';
@@ -222,6 +223,7 @@ export function ProjectsPage() {
           <div className="fbd-home-actions">
             <ThemeMenu />
             <LanguageSwitch />
+            <HeaderExternalLinks />
             <ActionButton
               tone="clear"
               size="md"

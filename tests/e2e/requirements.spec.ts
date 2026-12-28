@@ -198,7 +198,7 @@ test.describe('P2 · 需求与调度', () => {
       };
     });
     expect(btnInfo.cls).toContain('fbd-gbtn-danger');
-    expect(btnInfo.cls).toContain('bg-[#d92d20]');
+    expect(btnInfo.cls).toContain('bg-[var(--fbd-danger-solid)]');
     expect(btnInfo.color).toBe('rgb(255, 255, 255)');
     expect(btnInfo.ready).toBe(true);
     await removeBtn.hover();

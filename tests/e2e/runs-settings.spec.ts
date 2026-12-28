@@ -121,14 +121,39 @@ test.describe('外观与提交约定', () => {
       .poll(() =>
         page.locator('.fbd-root').evaluate((el) => getComputedStyle(el).getPropertyValue('--dsw-alias-bg-base').trim()),
       )
-      .toBe('#0a111f');
+      .toBe('#0b1424');
     await expect
       .poll(() =>
         page
           .locator('.fbd-root')
           .evaluate((el) => getComputedStyle(el).getPropertyValue('--dsw-alias-label-primary').trim()),
       )
-      .toBe('#eef5ff');
+      .toBe('#f2f7ff');
+    await expect
+      .poll(() =>
+        page
+          .locator('.fbd-root')
+          .evaluate((el) => getComputedStyle(el).getPropertyValue('--fbd-glass-btn-border').trim()),
+      )
+      .toBe('#5c7a9e');
+    await expect
+      .poll(() =>
+        page.locator('.fbd-root').evaluate((el) => getComputedStyle(el).getPropertyValue('--glass-tint').trim()),
+      )
+      .toBe('#1b2d48');
+    await expect.poll(() => page.locator('.fbd-root [data-glass-host][data-glass-tone="light"]').count()).toBe(0);
+    await expect
+      .poll(() =>
+        page
+          .locator('.fbd-root')
+          .evaluate((el) => getComputedStyle(el).getPropertyValue('--fbd-btn-primary-bg').trim()),
+      )
+      .toBe('#3157e3');
+    const verify = page.getByTestId('verify-feishu');
+    await verify.focus();
+    await page.keyboard.down('Space');
+    await expect.poll(() => verify.evaluate((el) => getComputedStyle(el).opacity)).toBe('1');
+    await page.keyboard.up('Space');
 
     // The standalone preview persists the choice to localStorage + the URL, so a reload keeps dark.
     await page.reload({ waitUntil: 'domcontentloaded' });
@@ -138,7 +163,7 @@ test.describe('外观与提交约定', () => {
     // A GlassSelect's own Tailwind dark text now follows DSH's body palette attribute.
     await gotoApp(page, DEMO_ROUTES.requirements);
     const statusSelect = page.getByRole('combobox', { name: '拉单入口状态名' });
-    await expect.poll(() => statusSelect.evaluate((el) => getComputedStyle(el).color)).toBe('rgb(238, 245, 255)');
+    await expect.poll(() => statusSelect.evaluate((el) => getComputedStyle(el).color)).toBe('rgb(242, 247, 255)');
     await expect(page.locator('.fbd-status-map [data-slot="select-label"]')).toHaveCount(3);
 
     await page.getByTestId('theme-menu-trigger').click();
@@ -149,6 +174,43 @@ test.describe('外观与提交约定', () => {
     await expect.poll(() => page.evaluate(() => document.body.hasAttribute('data-ds-dark-theme'))).toBe(true);
     await page.emulateMedia({ colorScheme: 'light' });
     await expect.poll(() => page.evaluate(() => document.body.hasAttribute('data-ds-dark-theme'))).toBe(false);
+  });
+
+  test('opening the theme menu keeps its trigger visible and marks the selected option', async ({ page }) => {
+    await gotoApp(page, DEMO_ROUTES.settings);
+    const trigger = page.getByTestId('theme-menu-trigger');
+    const before = await trigger.boundingBox();
+    await trigger.click();
+
+    await expect(page.getByTestId('theme-menu')).toBeVisible();
+    await page.waitForTimeout(600);
+    await expect(trigger).toHaveAttribute('aria-expanded', 'true');
+    expect(await trigger.evaluate((el) => el.hasAttribute('data-glass-morphing'))).toBe(false);
+    expect(await trigger.evaluate((el) => getComputedStyle(el, '::after').boxShadow)).not.toBe('none');
+    expect(await trigger.locator('.fbd-theme-label').evaluate((el) => getComputedStyle(el).filter)).not.toContain(
+      'opacity(0)',
+    );
+    const after = await trigger.boundingBox();
+    expect(after).toEqual(before);
+
+    const menuBox = await page.getByTestId('theme-menu').boundingBox();
+    expect(menuBox!.y).toBeGreaterThan(after!.y + after!.height);
+    const selected = page.getByTestId('theme-option-system');
+    await expect(selected).toHaveAttribute('aria-checked', 'true');
+    expect(await selected.evaluate((el) => getComputedStyle(el).backgroundColor)).not.toBe('rgba(0, 0, 0, 0)');
+
+    await page.getByTestId('theme-option-dark').click();
+    await expect(trigger).toContainText('深色');
+    await expect(page.getByTestId('theme-menu')).toHaveCount(0);
+    expect(await trigger.evaluate((el) => document.activeElement === el)).toBe(true);
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await trigger.click();
+    await expect(page.getByTestId('theme-menu')).toBeVisible();
+    await page.waitForTimeout(400);
+    const narrowMenu = await page.getByTestId('theme-menu').boundingBox();
+    expect(narrowMenu!.x).toBeGreaterThanOrEqual(12);
+    expect(narrowMenu!.x + narrowMenu!.width).toBeLessThanOrEqual(378);
   });
 
   test('the settings switch can turn requirement-id suffixes off and updates the requirements copy', async ({

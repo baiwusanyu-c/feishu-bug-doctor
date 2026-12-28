@@ -13,9 +13,9 @@ export interface ActionButtonProps extends Omit<GlassButtonProps, 'children' | '
 }
 
 const TONE_CLASS: Record<ActionTone, string> = {
-  primary: 'fbd-gbtn-primary bg-[#2d5cf2] text-white shadow-[0_10px_26px_rgba(45,92,242,0.32)] dark:bg-[#3f63f3]',
+  primary: 'fbd-gbtn-primary bg-[var(--fbd-btn-primary-bg)] text-white shadow-[0_10px_26px_rgba(45,92,242,0.32)]',
   clear: 'fbd-gbtn-clear',
-  danger: 'fbd-gbtn-danger bg-[#d92d20] text-white shadow-[0_10px_26px_rgba(217,45,32,0.28)] dark:bg-[#e5483a]',
+  danger: 'fbd-gbtn-danger bg-[var(--fbd-danger-solid)] text-white shadow-[0_10px_26px_rgba(217,45,32,0.28)]',
   success: 'fbd-gbtn-success text-[var(--fbd-fg-success)]',
 };
 

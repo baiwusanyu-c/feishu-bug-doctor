@@ -27,7 +27,7 @@ export function ThemeMenu() {
   const shown = current ?? OPTIONS.find((option) => option.value === appearance.scheme) ?? OPTIONS[2]!;
   const Icon = shown.Icon;
   return (
-    <GlassDropdownMenu over="center">
+    <GlassDropdownMenu>
       <GlassDropdownMenuTrigger
         className="fbd-theme-trigger"
         aria-label={t('外观：{label}', { label: t(shown.label) })}
@@ -37,7 +37,13 @@ export function ThemeMenu() {
         <Icon size={15} aria-hidden />
         <span className="fbd-theme-label">{t(shown.label)}</span>
       </GlassDropdownMenuTrigger>
-      <GlassDropdownMenuContent align="end" sideOffset={6} data-testid="theme-menu">
+      <GlassDropdownMenuContent
+        align="end"
+        sideOffset={6}
+        collisionPadding={12}
+        className="fbd-theme-menu"
+        data-testid="theme-menu"
+      >
         {OPTIONS.map((option) => {
           const OptionIcon = option.Icon;
           const checked = appearance.preference === option.value;
@@ -46,6 +52,7 @@ export function ThemeMenu() {
               key={option.value}
               role="menuitemradio"
               aria-checked={checked}
+              className={checked ? 'fbd-theme-option is-selected' : 'fbd-theme-option'}
               data-testid={`theme-option-${option.value}`}
               onSelect={() => appearance.setPreference?.(option.value)}
             >
