@@ -562,6 +562,19 @@ export class Runner {
     await Promise.all(Array.from({ length: workerCount }, () => worker()));
   }
 
+  /**
+   * A requirement's local acceptance branch is sticky: reuse the earliest acceptance branch
+   * created for it so rework or later-day rounds keep merging into the branch the user already
+   * validates locally. Returns null when the requirement has never had an acceptance branch.
+   */
+  _acceptanceBranchFor(requirementId) {
+    const candidates = (this.registry.state.runs ?? [])
+      .filter((r) => r.requirementId === requirementId && r.acceptanceBranch)
+      .map((r) => ({ branch: r.acceptanceBranch, startedAt: String(r.startedAt ?? '') }))
+      .sort((a, b) => a.startedAt.localeCompare(b.startedAt));
+    return candidates[0]?.branch ?? null;
+  }
+
   async _mergeAndFinalize(runKey, req, project) {
     const run = this._runByKey(runKey);
     if (!run) return;
@@ -578,6 +591,7 @@ export class Runner {
         bugs: completed,
         runKey,
         requireRequirementId: this._settings().requireRequirementId !== false,
+        acceptanceBranch: this._acceptanceBranchFor(req.id),
       });
     } catch (error) {
       merge = {
@@ -654,9 +668,16 @@ export class Runner {
 
     // Re-run the idempotent merge: branches the agent actually merged now report "already up to
     // date" and count as merged; those still conflicted are aborted and reported as skipped.
+    // Include the conflict-skipped bugs even if a host reload reconciled them to `interrupted`
+    // while their conflict-resolution session was still running. They were deliverable before
+    // the conflict and this retry re-verifies the merge from git reality.
     const completed = this.registry.state.bugs
-      .filter((b) => b.runKey === runKey && b.status === 'completed')
-      .map((b) => structuredClone(b));
+      .filter((b) => b.runKey === runKey && (b.status === 'completed' || skippedIds.has(String(b.bugId))))
+      .map((b) => {
+        const copy = structuredClone(b);
+        if (copy.status !== 'completed' && skippedIds.has(String(copy.bugId))) copy.status = 'completed';
+        return copy;
+      });
     let retried;
     try {
       retried = await mergeAcceptance({
@@ -667,6 +688,7 @@ export class Runner {
         bugs: completed,
         runKey,
         requireRequirementId: this._settings().requireRequirementId !== false,
+        acceptanceBranch: this._acceptanceBranchFor(req.id),
       });
     } catch (error) {
       return {
@@ -683,6 +705,23 @@ export class Runner {
       if (!mergedNow.has(String(bug.bugId))) continue;
       const at = this._now();
       await this._patchBug(bug.bugKey, (b) => {
+        // The merge is the ground truth: the host may have reconciled the run to `interrupted`
+        // while the old Runner's conflict-resolution session was still working. Once the
+        // conflict is resolved and merged, the bug is deliverable again → awaiting acceptance.
+        if (b.status !== 'completed') {
+          b.status = 'completed';
+          b.acceptanceStatus = null;
+          b.acceptanceFeedback = null;
+          b.acceptedAt = null;
+          b.rejectedAt = null;
+          b.reasonCode = null;
+          b.reason = null;
+          b.evidence = null;
+          b.elapsedLabel = null;
+          b.statusDetail = `${b.branch ?? ''} · 待验收`.trim();
+        }
+        b.branchMergedIntoAcceptance = true;
+        b.mergeSkipped = false;
         b.phases = [
           ...(b.phases ?? []),
           makePhase({
@@ -740,19 +779,19 @@ export class Runner {
     const finalizedRun = this._runByKey(runKey);
     const finalizedReq = finalizedRun ? this._getReq(finalizedRun.requirementId) : null;
     const finalizedProject = finalizedReq ? this._getProject(finalizedReq.projectId) : null;
-    if (merge?.acceptanceBranch && finalizedProject && typeof this.git.syncLocalAcceptance === 'function') {
+    if (merge?.acceptanceBranch && finalizedProject && typeof this.git.syncAcceptanceCheckouts === 'function') {
       try {
-        const synced = await this.git.syncLocalAcceptance({
+        const synced = await this.git.syncAcceptanceCheckouts({
           project: finalizedProject,
           branch: merge.acceptanceBranch,
         });
         if (synced && synced.ok === false && synced.message) {
-          await this._appendRunNote(runKey, `本地 playground 未自动切换：${synced.message}`);
+          await this._appendRunNote(runKey, `验收分支 worktree 未自动对齐：${synced.message}`);
         }
       } catch (error) {
         await this._appendRunNote(
           runKey,
-          `本地 playground 未自动切换：${error instanceof Error ? error.message : String(error)}`,
+          `验收分支 worktree 未自动对齐：${error instanceof Error ? error.message : String(error)}`,
         );
       }
     }

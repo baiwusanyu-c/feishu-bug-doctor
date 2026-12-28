@@ -89,6 +89,25 @@ describe('Registry persistence', () => {
     expect(seen).toEqual([1, 2]);
   });
 
+  it('a stale Registry instance reloads newer disk state before mutating (no lost updates)', async () => {
+    const { registry, dir } = await freshRegistry();
+    const config = resolveConfig({ dataDir: dir });
+    const other = new Registry({ dataDir: dir, config, logger: silentLogger });
+    await other.load();
+    await registry.mutate((state) => {
+      state.firstWriter = 'kept';
+    });
+    // `other` still has the pre-mutation snapshot in memory. Its next mutation must not write
+    // that stale snapshot back over the newer state on disk.
+    await other.mutate((state) => {
+      state.secondWriter = 'also-kept';
+    });
+    const raw = JSON.parse(await fs.readFile(path.join(dir, 'data', 'registry.json'), 'utf8'));
+    expect(raw.firstWriter).toBe('kept');
+    expect(raw.secondWriter).toBe('also-kept');
+    expect(registry.state.firstWriter).toBe('kept');
+  });
+
   it('failed mutator does not bump rev or persist', async () => {
     const { registry } = await freshRegistry();
     await expect(

@@ -87,11 +87,12 @@ export class FakeGitOps {
     return true;
   }
 
-  async ensureAcceptanceWorktree({ project, requirement, date }) {
-    const wt = path.join(this.root, project.title || 'project', `acc-${date}_id_${requirement.workItemId}`);
-    const branch = `fix/${date}_id_${requirement.workItemId}`;
-    this.calls.push(['ensureAcceptanceWorktree', { worktree: wt, branch }]);
-    return { worktree: wt, branch, reused: false };
+  async ensureAcceptanceWorktree({ project, requirement, date, acceptanceBranch = null }) {
+    const targetBranch = acceptanceBranch || `fix/${date}_id_${requirement.workItemId}`;
+    const suffix = targetBranch.replace(/^fix\//, '');
+    const wt = path.join(this.root, project.title || 'project', `acc-${suffix}`);
+    this.calls.push(['ensureAcceptanceWorktree', { worktree: wt, branch: targetBranch, date }]);
+    return { worktree: wt, branch: targetBranch, reused: false };
   }
 
   async mergeIntoAcceptance({ acceptance, bugBranch, bugId, requirementId }) {
@@ -99,9 +100,9 @@ export class FakeGitOps {
     return { ...this.mergeResult };
   }
 
-  async syncLocalAcceptance({ project, branch }) {
-    this.calls.push(['syncLocalAcceptance', { project, branch }]);
-    return { ok: true, message: `本地 playground 已同步到 ${branch}` };
+  async syncAcceptanceCheckouts({ project, branch }) {
+    this.calls.push(['syncAcceptanceCheckouts', { project, branch }]);
+    return { ok: true, message: `验收分支 worktree 已是最新` };
   }
 
   async cleanupWorktree({ worktree }) {

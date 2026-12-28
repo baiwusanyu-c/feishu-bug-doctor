@@ -274,8 +274,14 @@ export class GitOps {
   }
 
   acceptanceWorktreePath(project, date, reqWorkItemId) {
+    return this.acceptanceWorktreePathForBranch(project, `fix/${date}_id_${reqWorkItemId}`);
+  }
+
+  /** Worktree path for an acceptance branch (date-based names keep the historical path). */
+  acceptanceWorktreePathForBranch(project, branch) {
+    const suffix = String(branch ?? '').replace(/^fix\//, '');
     const title = sanitizeSegment(project?.title || path.basename(project?.path ?? 'project'));
-    return path.join(this.worktreesRootFor(project), title, `acc-${safeFileToken(`${date}_id_${reqWorkItemId}`)}`);
+    return path.join(this.worktreesRootFor(project), title, `acc-${safeFileToken(suffix)}`);
   }
 
   /** Throws unless `cwd` is strictly inside the plugin-managed worktrees root of the project. */
@@ -577,13 +583,30 @@ export class GitOps {
    * Create/reuse the local acceptance integration branch (never pushed — D7 revised).
    * @returns {Promise<{worktree:string, branch:string, reused:boolean}>}
    */
-  async ensureAcceptanceWorktree({ project, requirement, date }) {
+  async ensureAcceptanceWorktree({ project, requirement, date, acceptanceBranch = null }) {
     const repo = project.path;
-    const branch = `fix/${date}_id_${requirement.workItemId}`;
+    const branch = String(acceptanceBranch ?? '').trim() || `fix/${date}_id_${requirement.workItemId}`;
     const devBranch = requirement.developmentBranch || project.defaultBranch || 'main';
-    const accPath = this.acceptanceWorktreePath(project, date, requirement.workItemId);
+    const accPath = this.acceptanceWorktreePathForBranch(project, branch);
     if (await this._dirExists(accPath)) {
-      if (await this._isWorktreeAt(accPath)) return { worktree: accPath, branch, reused: true };
+      if (await this._isWorktreeAt(accPath)) {
+        const current = await this._git(accPath, ['rev-parse', '--abbrev-ref', 'HEAD'], { allowFail: true });
+        const currentBranch = current.ok ? current.stdout.trim() : '';
+        if (currentBranch && currentBranch !== branch) {
+          throw new GitError(`验收 worktree 当前位于分支 ${currentBranch}，与验收分支 ${branch} 不一致；未自动继续。`, {
+            code: 'worktree_branch_mismatch',
+            cwd: accPath,
+          });
+        }
+        // The same branch may have been advanced from another checkout (for example a manual
+        // merge in the main checkout). Git then leaves this worktree with an old index while
+        // HEAD moved on; align the safe stale-index case before merging.
+        const aligned = await this._alignStaleCheckout(accPath);
+        if (!aligned.ok) {
+          this.logger?.warn?.(`[feishu-bug-doctor] 验收 worktree 未对齐：${aligned.message}`);
+        }
+        return { worktree: accPath, branch, reused: true };
+      }
       throw new GitError(`验收分支 worktree 路径已存在但不是有效 worktree：${accPath}`, {
         code: 'worktree_invalid',
         cwd: accPath,
@@ -608,6 +631,39 @@ export class GitOps {
       else throw error;
     }
     return { worktree: accPath, branch, reused: false };
+  }
+
+  /**
+   * Align a worktree whose branch ref advanced in another worktree (git leaves worktree ==
+   * index but that index equal to an older commit tree). Never resets real edits or a staged
+   * change that is not an older commit tree.
+   * @returns {Promise<{ok:boolean, aligned?:boolean, message?:string}>}
+   */
+  async _alignStaleCheckout(worktree) {
+    const worktreeMatchesIndex = await this._git(worktree, ['diff', '--quiet'], { allowFail: true });
+    const indexMatchesHead = await this._git(worktree, ['diff', '--cached', '--quiet', 'HEAD'], {
+      allowFail: true,
+    });
+    if (worktreeMatchesIndex.ok && indexMatchesHead.ok) return { ok: true, aligned: false };
+    if (!worktreeMatchesIndex.ok) return { ok: false, message: `${worktree} 有未提交改动` };
+    const revs = await this._git(worktree, ['rev-list', '-20', 'HEAD'], { allowFail: true });
+    let staleIndex = false;
+    if (revs.ok) {
+      for (const rev of revs.stdout.split(/\s+/).filter(Boolean)) {
+        const same = await this._git(worktree, ['diff', '--cached', '--quiet', rev], { allowFail: true });
+        if (same.ok) {
+          staleIndex = true;
+          break;
+        }
+      }
+    }
+    if (!staleIndex) return { ok: false, message: `${worktree} 有已暂存改动` };
+    const res = await this._git(worktree, ['reset', '--hard', 'HEAD'], { allowFail: true });
+    if (res.ok) return { ok: true, aligned: true };
+    return {
+      ok: false,
+      message: `${worktree} 对齐失败：${(res.stderr || res.stdout || '').trim().slice(0, 200)}`,
+    };
   }
 
   /**
@@ -642,53 +698,42 @@ export class GitOps {
   }
 
   /**
-   * After a round merged its bugs into the local acceptance branch, make the project's normal
-   * checkout (where the local playground/dev-server runs) point at that same latest commit.
-   * A branch may be checked out in both the acceptance worktree and the main repo, in which
-   * case the main repo's index/worktree stays at the old commit and must be aligned explicitly.
-   * Only do this when it is safe: clean worktree, or an index-only lag (worktree == index).
-   * Uncommitted edits are never overwritten.
+   * After a round merged its bugs into the local acceptance branch, align every local worktree
+   * that already checks out that branch. Merging in the acceptance worktree advances the shared
+   * branch ref, but another worktree that has the same branch checked out keeps its old index
+   * and files until Git is told to catch up. This is generic: it never switches branches and
+   * never touches worktrees on other branches. Only a clean worktree whose index is an older
+   * commit tree (the stale-index lag) is reset; uncommitted edits are never overwritten.
    */
-  async syncLocalAcceptance({ project, branch }) {
+  async syncAcceptanceCheckouts({ project, branch }) {
     const repo = project?.path;
     if (!repo || !branch) return { ok: false, message: '缺少项目路径或验收分支' };
-    const currentRes = await this._git(repo, ['rev-parse', '--abbrev-ref', 'HEAD'], { allowFail: true });
-    if (!currentRes.ok) return { ok: false, message: '读取本地当前分支失败' };
-    const current = currentRes.stdout.trim();
-    if (current === branch) {
-      // Only align when worktree == index AND that index is exactly an older commit tree (the
-      // stale index left behind when another worktree advanced the shared branch ref). A staged
-      // user edit also has worktree == index, so never reset it blindly.
-      const diff = await this._git(repo, ['diff', '--quiet'], { allowFail: true });
-      if (!diff.ok) return { ok: false, message: '项目主工作区有未提交改动，未自动切换；请提交或暂存后重试' };
-      const revs = await this._git(repo, ['rev-list', '-20', 'HEAD'], { allowFail: true });
-      let staleIndex = false;
-      if (revs.ok) {
-        for (const rev of revs.stdout.split(/\s+/).filter(Boolean)) {
-          const same = await this._git(repo, ['diff', '--cached', '--quiet', rev], { allowFail: true });
-          if (same.ok) {
-            staleIndex = true;
-            break;
-          }
-        }
-      }
-      if (!staleIndex) {
-        return { ok: false, message: '项目主工作区有已暂存改动，未自动切换；请提交或取消暂存后重试' };
-      }
-      const res = await this._git(repo, ['reset', '--hard', 'HEAD'], { allowFail: true });
-      return res.ok
-        ? { ok: true, message: `本地 playground 已同步到 ${branch}` }
-        : { ok: false, message: `同步本地 ${branch} 失败：${(res.stderr || res.stdout || '').trim().slice(0, 200)}` };
+    const worktrees = await this.listWorktrees(repo);
+    const checkouts = worktrees.filter((w) => w.branch === branch);
+    if (!checkouts.length) {
+      return { ok: true, aligned: 0, skipped: 0, message: `没有本地 worktree 检出 ${branch}` };
     }
-    const status = await this._git(repo, ['status', '--porcelain', '--untracked-files=no'], { allowFail: true });
-    if (!status.ok) return { ok: false, message: '读取本地工作区状态失败' };
-    if (status.stdout.trim()) {
-      return { ok: false, message: '项目主工作区有未提交改动，未自动切换到验收分支；请先处理本地改动' };
+    let aligned = 0;
+    const skipped = [];
+    for (const wt of checkouts) {
+      const res = await this._alignStaleCheckout(wt.path);
+      if (!res.ok) skipped.push(res.message);
+      else if (res.aligned) aligned += 1;
     }
-    const co = await this._git(repo, ['checkout', branch], { allowFail: true });
-    return co.ok
-      ? { ok: true, message: `本地 playground 已切到 ${branch}` }
-      : { ok: false, message: `切换到 ${branch} 失败：${(co.stderr || co.stdout || '').trim().slice(0, 200)}` };
+    if (skipped.length) {
+      return {
+        ok: false,
+        aligned,
+        skipped: skipped.length,
+        message: `部分验收分支 worktree 未自动对齐：${skipped.join('；')}`,
+      };
+    }
+    return {
+      ok: true,
+      aligned,
+      skipped: 0,
+      message: aligned ? `已对齐 ${aligned} 个验收分支 worktree` : '验收分支 worktree 已是最新',
+    };
   }
 
   /** Remove a worktree (branch is kept). Tries a clean remove, then force; always prunes. */

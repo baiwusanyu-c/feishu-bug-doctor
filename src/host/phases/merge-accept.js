@@ -1,8 +1,11 @@
 /**
  * Stage 5 — merge completed bug branches into the local acceptance branch (FR-651/652, D7 rev).
  *
- * The acceptance branch is `fix/<date>_id_<requirementWorkItemId>` and is NEVER pushed and has
- * no umbrella MR. A merge conflict is aborted and recorded in `mergeSkipped`; the run continues.
+ * A requirement has one sticky local acceptance branch: the earliest acceptance branch it ever
+ * used (falling back to `fix/<date>_id_<requirementWorkItemId>` for the first run). Later days
+ * and rework rounds keep merging into that same branch instead of creating a new date branch.
+ * The branch is NEVER pushed and has no umbrella MR. A merge conflict is aborted and recorded in
+ * `mergeSkipped`; the run continues.
  */
 export async function mergeAcceptance({
   git,
@@ -12,6 +15,7 @@ export async function mergeAcceptance({
   bugs = [],
   runKey = null,
   requireRequirementId = true,
+  acceptanceBranch = null,
 }) {
   const completed = bugs.filter((b) => b.status === 'completed' && b.branch);
   const candidates = completed.filter((b) => !b.mergeSkipped);
@@ -30,7 +34,13 @@ export async function mergeAcceptance({
   }
   let acceptance;
   try {
-    acceptance = await git.ensureAcceptanceWorktree({ project, requirement, date, runKey });
+    acceptance = await git.ensureAcceptanceWorktree({
+      project,
+      requirement,
+      date,
+      runKey,
+      acceptanceBranch,
+    });
   } catch (error) {
     return {
       acceptanceBranch: null,

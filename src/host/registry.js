@@ -6,6 +6,7 @@
  * - all mutations serialized through a queue; each bumps `rev` and notifies watchers
  * - corrupt files are moved aside (`.corrupt-<timestamp>.json`) and an empty state is used
  */
+import fs from 'node:fs/promises';
 import path from 'node:path';
 import { readJsonSafe, writeJsonAtomic } from './util/jsonfile.js';
 import { createSerialQueue } from './util/lock.js';
@@ -112,6 +113,29 @@ export class Registry {
     this._enqueue = createSerialQueue();
     this.corruptBackup = null;
     this.loadedFromDisk = false;
+    this._diskStamp = null;
+  }
+
+  /** Cheap fingerprint of the persisted file used to notice writes by another instance. */
+  async _fileStamp() {
+    try {
+      const stat = await fs.stat(this.file);
+      return `${stat.mtimeMs}:${stat.size}`;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * A plugin reload can leave an old service instance running while a new one loads the same
+   * registry. Before mutating, refresh from disk when another instance has written since our
+   * last load/save, so a stale in-memory snapshot cannot overwrite newer progress.
+   */
+  async _reloadIfStale() {
+    const stamp = await this._fileStamp();
+    if (stamp === null || stamp === this._diskStamp) return false;
+    await this.load();
+    return true;
   }
 
   async load() {
@@ -125,6 +149,7 @@ export class Registry {
       }
       this.state = createEmptyState({ config: this.config, now: this.now() });
       this.loadedFromDisk = false;
+      this._diskStamp = await this._fileStamp();
       return this;
     }
     if (result.data && typeof result.data === 'object') {
@@ -134,6 +159,7 @@ export class Registry {
       this.state = createEmptyState({ config: this.config, now: this.now() });
       this.loadedFromDisk = false;
     }
+    this._diskStamp = await this._fileStamp();
     return this;
   }
 
@@ -164,6 +190,7 @@ export class Registry {
    */
   mutate(mutator) {
     return this._enqueue(async () => {
+      await this._reloadIfStale();
       const result = await mutator(this.state);
       this.state.rev = (Number(this.state.rev) || 0) + 1;
       this.state.updatedAt = isoOf(this.now());
@@ -175,6 +202,7 @@ export class Registry {
 
   async persist() {
     await writeJsonAtomic(this.file, this.state);
+    this._diskStamp = await this._fileStamp();
   }
 
   /** Build a client-safe snapshot via the service's builder. */

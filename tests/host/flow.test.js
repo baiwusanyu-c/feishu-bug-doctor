@@ -2,7 +2,8 @@
 import { describe, expect, it } from 'vitest';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { createTestHost, makeDefect, waitUntil } from './helpers.js';
+import { createTestHost, makeDefect, silentLogger, waitUntil } from './helpers.js';
+import { Registry } from '../../src/host/registry.js';
 
 async function hostWithDefects(defects = []) {
   const h = await createTestHost();
@@ -67,7 +68,7 @@ describe('待修复池 → 单 bug 手动诊治 → 验收闭环', () => {
     expect(h.review.calls).toHaveLength(1);
     expect(h.review.calls[0].requirement.developmentBranch).toBe('main');
     expect(h.git.calls.some(([name]) => name === 'mergeIntoAcceptance')).toBe(true);
-    expect(h.git.calls.some(([name]) => name === 'syncLocalAcceptance')).toBe(true);
+    expect(h.git.calls.some(([name]) => name === 'syncAcceptanceCheckouts')).toBe(true);
 
     // log written in completed bucket with the documented schema
     const logPath = path.join(h.repoDir, run.logDir, 'completed', 'bug_id_9001.json');
@@ -276,6 +277,67 @@ describe('待修复池 → 单 bug 手动诊治 → 验收闭环', () => {
     expect(finalLog.doc.status).toBe('completed');
     expect(finalLog.doc.acceptance_status).toBeNull();
     expect(finalLog.doc.rework_count).toBe(1);
+  });
+});
+
+describe('跨天返工沿用同一条本地验收分支', () => {
+  it('第二天返工时复用需求已有的验收分支，不再按新日期另建一条', async () => {
+    const h = await hostWithDefects([makeDefect('9016')]);
+    const reqId = h.requirement.id;
+    await h.service.refreshPending(reqId);
+    const bugKey = `${h.project.id}:9016`;
+    await h.service.startManualFix(bugKey);
+    await h.service.runner.waitForIdle();
+    const first = await h.service.getBug(bugKey);
+    const firstBranch = first.acceptanceBranch;
+    expect(firstBranch).toBeTruthy();
+
+    const nextDay = () => new Date('2027-01-01T02:00:00.000Z');
+    h.service.now = nextDay;
+    h.service.runner.now = nextDay;
+    h.service.scheduler.now = nextDay;
+
+    await h.service.reject(bugKey, '第二天继续返工');
+    await h.service.runner.waitForIdle();
+
+    const second = await h.service.getBug(bugKey);
+    expect(second.status).toBe('completed');
+    expect(second.acceptanceBranch).toBe(firstBranch);
+    const run = await h.service.getRun(second.runKey);
+    expect(run.date).toBe('2027-01-01');
+    expect(run.acceptanceBranch).toBe(firstBranch);
+    const ensures = h.git.calls.filter(([name]) => name === 'ensureAcceptanceWorktree');
+    expect(ensures).toHaveLength(2);
+    expect(ensures[1][1].branch).toBe(firstBranch);
+  });
+
+  it('第二天同一需求的新 bug 也合入同一条验收分支', async () => {
+    const h = await hostWithDefects([makeDefect('9017'), makeDefect('9018')]);
+    const reqId = h.requirement.id;
+    await h.service.refreshPending(reqId);
+    const bugA = `${h.project.id}:9017`;
+    await h.service.startManualFix(bugA);
+    await h.service.runner.waitForIdle();
+    const firstBranch = (await h.service.getBug(bugA)).acceptanceBranch;
+    expect(firstBranch).toBeTruthy();
+
+    const nextDay = () => new Date('2027-01-02T02:00:00.000Z');
+    h.service.now = nextDay;
+    h.service.runner.now = nextDay;
+    h.service.scheduler.now = nextDay;
+
+    const bugB = `${h.project.id}:9018`;
+    await h.service.startManualFix(bugB);
+    await h.service.runner.waitForIdle();
+
+    const b = await h.service.getBug(bugB);
+    expect(b.status).toBe('completed');
+    expect(b.acceptanceBranch).toBe(firstBranch);
+    expect(b.branchMergedIntoAcceptance).toBe(true);
+    expect(b.mergeSkipped).toBe(false);
+    const ensures = h.git.calls.filter(([name]) => name === 'ensureAcceptanceWorktree');
+    expect(ensures).toHaveLength(2);
+    expect(ensures[1][1].branch).toBe(firstBranch);
   });
 });
 
@@ -689,5 +751,97 @@ describe('本地验收分支合并冲突自动交给 agent 解决', () => {
     const run = await h.service.getRun(started.runKey);
     expect(run.mergeSkipped).toEqual([]);
     expect(run.status).toBe('ready_for_acceptance');
+  });
+
+  it('冲突解决期间 bug 被重载对账标为中断，合入成功后仍应恢复为待验收', async () => {
+    const h = await hostWithDefects([makeDefect('9013')]);
+    const reqId = h.requirement.id;
+    await h.service.refreshPending(reqId);
+    h.git.mergeResult = { merged: false, conflict: true, message: 'CONFLICT (content): README.md' };
+    h.driver.setScript(async (input) => {
+      if (input.worktree.includes('acc-')) {
+        // Simulate a host reload: reconcile() marked the in-flight bug as interrupted while the
+        // conflict-resolution session was still running.
+        await h.service.registry.mutate((state) => {
+          const bug = state.bugs.find((b) => b.bugId === '9013');
+          bug.status = 'interrupted';
+          bug.reasonCode = 'other';
+          bug.reason = '进程重启 · 本次修复会话已中断，可在 UI 补充说明或重试';
+          bug.statusDetail = bug.reason;
+          bug.elapsedLabel = '已中断';
+        });
+        h.git.mergeResult = { merged: true, conflict: false, message: '' };
+        return {
+          commit: false,
+          outcome: 'completed',
+          selfCheck: { rounds: 1, passed: true, residual: [] },
+          fixSummary: '已解决验收分支合并冲突',
+        };
+      }
+      return {};
+    });
+    const bugKey = `${h.project.id}:9013`;
+    const started = await h.service.startManualFix(bugKey);
+    await h.service.runner.waitForIdle();
+
+    const bug = await h.service.getBug(bugKey);
+    expect(bug.status).toBe('completed');
+    expect(bug.acceptanceStatus).toBeNull();
+    expect(bug.reason).toBeNull();
+    expect(bug.branchMergedIntoAcceptance).toBe(true);
+    expect(bug.mergeSkipped).toBe(false);
+    expect(bug.acceptanceBranch).toBeTruthy();
+    const run = await h.service.getRun(started.runKey);
+    expect(run.status).toBe('ready_for_acceptance');
+    expect(run.counts.fixed).toBe(1);
+    expect(run.counts.awaitingAcceptance).toBe(1);
+  });
+
+  it('重载后仍持旧快照的新实例写入时，不会把已恢复的待验收状态覆盖回中断', async () => {
+    const h = await hostWithDefects([makeDefect('9014')]);
+    await h.service.refreshPending(h.requirement.id);
+    h.git.mergeResult = { merged: false, conflict: true, message: 'CONFLICT (content): README.md' };
+    const bugKey = `${h.project.id}:9014`;
+    const started = await h.service.startManualFix(bugKey);
+    // A plugin reload creates a fresh service/registry from the state on disk while the old
+    // Runner keeps waiting on its DSH session.
+    const reloaded = new Registry({ dataDir: h.dataDir, config: h.service.registry.config, logger: silentLogger });
+    await reloaded.load();
+    h.driver.setScript(async (input) => {
+      if (input.worktree.includes('acc-')) {
+        await reloaded.mutate((state) => {
+          const bug = state.bugs.find((b) => b.bugId === '9014');
+          bug.status = 'interrupted';
+          bug.reasonCode = 'other';
+          bug.reason = '进程重启 · 本次修复会话已中断，可在 UI 补充说明或重试';
+          bug.statusDetail = bug.reason;
+        });
+        h.git.mergeResult = { merged: true, conflict: false, message: '' };
+        return {
+          commit: false,
+          outcome: 'completed',
+          selfCheck: { rounds: 1, passed: true, residual: [] },
+          fixSummary: '已解决验收分支合并冲突',
+        };
+      }
+      return {};
+    });
+    await h.service.runner.waitForIdle();
+
+    // The reloaded instance's later mutation (e.g. refreshPending) must not write its old
+    // snapshot back over the newer completed state.
+    await reloaded.mutate((state) => {
+      state.settings.notifyCard = true;
+    });
+
+    const bug = await h.service.getBug(bugKey);
+    expect(bug.status).toBe('completed');
+    expect(bug.acceptanceStatus).toBeNull();
+    expect(bug.branchMergedIntoAcceptance).toBe(true);
+    expect(bug.acceptanceBranch).toBeTruthy();
+    const run = await h.service.getRun(started.runKey);
+    expect(run.status).toBe('ready_for_acceptance');
+    const raw = JSON.parse(await fs.readFile(path.join(h.dataDir, 'data', 'registry.json'), 'utf8'));
+    expect(raw.bugs.find((b) => b.bugId === '9014').status).toBe('completed');
   });
 });

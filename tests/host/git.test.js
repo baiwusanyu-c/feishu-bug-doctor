@@ -313,43 +313,105 @@ describe('GitOps worktrees (fake exec, never shells out)', () => {
     expect(calls.some((c) => c.args.includes('--abort'))).toBe(true);
   });
 
-  it('syncLocalAcceptance aligns a stale main checkout on the same branch and refuses real edits', async () => {
+  it('syncAcceptanceCheckouts aligns stale worktrees on the acceptance branch only, without switching branches', async () => {
     const base = await makeTempDir('fbd-git-');
-    const project = { path: path.join(base, 'demo-app'), title: 'demo-app' };
+    const main = path.join(base, 'demo-app');
+    const acc = path.join(base, 'acc');
+    const other = path.join(base, 'other');
     const branch = 'fix/2026-12-25_id_712374811';
-    const clean = createExec([
-      { match: 'rev-parse --abbrev-ref HEAD', stdout: `${branch}\n` },
-      { match: 'diff --quiet', stdout: '' },
-      { match: 'rev-list -20 HEAD', stdout: 'abc1234\n' },
-      { match: 'diff --cached --quiet abc1234', stdout: '' },
-      { match: 'reset --hard HEAD', stdout: 'HEAD is now at abc1234\n' },
-    ]);
+    const porcelain = [
+      `worktree ${main}`,
+      'HEAD aaa',
+      `branch refs/heads/${branch}`,
+      '',
+      `worktree ${acc}`,
+      'HEAD aaa',
+      `branch refs/heads/${branch}`,
+      '',
+      `worktree ${other}`,
+      'HEAD bbb',
+      'branch refs/heads/dev-bigscreen',
+      '',
+    ].join('\n');
+    const routesFor = (mainRoutes) => [
+      { match: (m) => m.args.includes('worktree') && m.args.includes('list'), stdout: porcelain },
+      ...mainRoutes,
+      { match: (m) => m.args[1] === acc && m.args.includes('--cached'), stdout: '' },
+      { match: (m) => m.args[1] === acc && m.args.includes('diff'), stdout: '' },
+    ];
+    const clean = createExec(
+      routesFor([
+        { match: (m) => m.args[1] === main && m.args.includes('--cached') && m.args.includes('HEAD'), fail: true },
+        { match: (m) => m.args[1] === main && m.args.includes('diff') && !m.args.includes('--cached'), stdout: '' },
+        { match: (m) => m.args[1] === main && m.args.includes('rev-list'), stdout: 'abc1234\n' },
+        { match: (m) => m.args[1] === main && m.args.includes('--cached'), stdout: '' },
+        { match: (m) => m.args[1] === main && m.args.includes('reset'), stdout: 'HEAD is now at aaa\n' },
+      ]),
+    );
     const git = new GitOps({ execFileImpl: clean.exec });
-    const result = await git.syncLocalAcceptance({ project, branch });
-    expect(result.ok).toBe(true);
+    const result = await git.syncAcceptanceCheckouts({ project: { path: main }, branch });
+    expect(result).toMatchObject({ ok: true, aligned: 1 });
     expect(clean.calls.some((c) => c.args.includes('reset'))).toBe(true);
+    expect(clean.calls.some((c) => c.args.includes('checkout'))).toBe(false);
+    expect(clean.calls.some((c) => c.args[1] === other)).toBe(false);
+    expect(clean.calls.some((c) => c.args.includes('reset') && c.args[1] === acc)).toBe(false);
 
-    const dirty = createExec([
-      { match: 'rev-parse --abbrev-ref HEAD', stdout: 'dev-bigscreen\n' },
-      { match: 'status --porcelain', stdout: ' M src/a.ts\n' },
-    ]);
+    const dirty = createExec(
+      routesFor([
+        { match: (m) => m.args[1] === main && m.args.includes('--cached'), fail: true },
+        { match: (m) => m.args[1] === main && m.args.includes('diff'), fail: true },
+      ]),
+    );
     const git2 = new GitOps({ execFileImpl: dirty.exec });
-    const refused = await git2.syncLocalAcceptance({ project, branch });
+    const refused = await git2.syncAcceptanceCheckouts({ project: { path: main }, branch });
     expect(refused.ok).toBe(false);
     expect(refused.message).toContain('未提交改动');
+    expect(dirty.calls.some((c) => c.args.includes('reset'))).toBe(false);
     expect(dirty.calls.some((c) => c.args.includes('checkout'))).toBe(false);
 
-    const staged = createExec([
-      { match: 'rev-parse --abbrev-ref HEAD', stdout: `${branch}\n` },
-      { match: 'diff --quiet', stdout: '' },
-      { match: 'rev-list -20 HEAD', stdout: 'abc1234\n' },
-      { match: 'diff --cached --quiet abc1234', fail: true, stderr: '' },
-    ]);
+    const staged = createExec(
+      routesFor([
+        { match: (m) => m.args[1] === main && m.args.includes('--cached') && m.args.includes('HEAD'), fail: true },
+        { match: (m) => m.args[1] === main && m.args.includes('diff') && !m.args.includes('--cached'), stdout: '' },
+        { match: (m) => m.args[1] === main && m.args.includes('rev-list'), stdout: 'abc1234\n' },
+        { match: (m) => m.args[1] === main && m.args.includes('--cached'), fail: true },
+      ]),
+    );
     const git3 = new GitOps({ execFileImpl: staged.exec });
-    const stagedResult = await git3.syncLocalAcceptance({ project, branch });
+    const stagedResult = await git3.syncAcceptanceCheckouts({ project: { path: main }, branch });
     expect(stagedResult.ok).toBe(false);
     expect(stagedResult.message).toContain('已暂存');
     expect(staged.calls.some((c) => c.args.includes('reset'))).toBe(false);
+  });
+
+  it('ensureAcceptanceWorktree reuses a named acceptance branch and aligns its stale checkout first', async () => {
+    const base = await makeTempDir('fbd-git-');
+    const project = { path: path.join(base, 'demo-app'), title: 'demo-app' };
+    const root = path.join(base, '.fbd-worktrees');
+    const requirement = { workItemId: '712374811', developmentBranch: 'main' };
+    const branch = 'fix/2026-12-25_id_712374811';
+    const acc = path.join(root, 'demo-app', 'acc-2026-12-25_id_712374811');
+    const fsp = await import('node:fs/promises');
+    await fsp.mkdir(acc, { recursive: true });
+    const { exec, calls } = createExec([
+      { match: 'rev-parse --show-toplevel', stdout: `${acc}\n` },
+      { match: 'rev-parse --abbrev-ref HEAD', stdout: `${branch}\n` },
+      { match: 'diff --cached --quiet HEAD', fail: true },
+      { match: 'diff --quiet', stdout: '' },
+      { match: 'rev-list -20 HEAD', stdout: 'abc1234\n' },
+      { match: 'diff --cached --quiet abc1234', stdout: '' },
+      { match: 'reset --hard HEAD', stdout: 'HEAD is now at aaa\n' },
+    ]);
+    const git = new GitOps({ execFileImpl: exec, worktreesRoot: root });
+    const result = await git.ensureAcceptanceWorktree({
+      project,
+      requirement,
+      date: '2026-12-28',
+      acceptanceBranch: branch,
+    });
+    expect(result).toEqual({ worktree: acc, branch, reused: true });
+    expect(calls.some((c) => c.args.includes('reset'))).toBe(true);
+    expect(calls.some((c) => c.args.includes('add'))).toBe(false);
   });
 
   it('cleanupWorktree removes (fallback --force) and prunes; amend commit runs only in worktree', async () => {

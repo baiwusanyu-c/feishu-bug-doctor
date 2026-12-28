@@ -28,7 +28,7 @@ The screenshots use the seeded data from `pnpm dev`.
 - Gives each bug a reusable worktree and `fix/bug-<id>` branch. Rework stays in the same worktree.
 - Starts a DSH agent session that follows the project's Trellis workflow, runs a self-check, and reports back with `doctor_report`.
 - Commits with the requirement id, pushes the branch, and opens a Codeup MR or GitHub PR against the requirement's development branch.
-- Merges finished bug branches into a local-only acceptance branch, so you can review the full batch in the morning.
+- Merges finished bug branches into a local-only acceptance branch, so you can review the full batch in the morning. The acceptance branch is sticky per requirement: later days and rework merges keep updating the same branch instead of creating a new date branch.
 - Records every attempt under `.doctor-log/` and, if configured, sends a Feishu group-bot summary.
 
 ## How a run works
