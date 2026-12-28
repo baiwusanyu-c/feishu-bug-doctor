@@ -435,6 +435,44 @@ describe('GitOps worktrees (fake exec, never shells out)', () => {
     expect(calls.some((c) => c.args.includes('add'))).toBe(false);
   });
 
+  it('ensureAcceptanceWorktree refuses an existing acceptance worktree checked out on another branch', async () => {
+    const base = await makeTempDir('fbd-git-');
+    const project = { path: path.join(base, 'demo-app'), title: 'demo-app' };
+    const root = path.join(base, '.fbd-worktrees');
+    const requirement = { workItemId: '712374811', developmentBranch: 'main' };
+    const branch = 'fix/2026-12-25_id_712374811';
+    const acc = path.join(root, 'demo-app', 'acc-2026-12-25_id_712374811');
+    const fsp = await import('node:fs/promises');
+    await fsp.mkdir(acc, { recursive: true });
+    const { exec, calls } = createExec([
+      { match: 'rev-parse --show-toplevel', stdout: `${acc}\n` },
+      { match: 'rev-parse --abbrev-ref HEAD', stdout: 'fix/2026-12-20_id_712374811\n' },
+    ]);
+    const git = new GitOps({ execFileImpl: exec, worktreesRoot: root });
+
+    await expect(
+      git.ensureAcceptanceWorktree({ project, requirement, date: '2026-12-28', acceptanceBranch: branch }),
+    ).rejects.toMatchObject({ code: 'worktree_branch_mismatch' });
+    expect(calls.some((c) => c.args.includes('reset'))).toBe(false);
+    expect(calls.some((c) => c.args.includes('add'))).toBe(false);
+  });
+
+  it('syncAcceptanceCheckouts returns a no-op when no worktree checks out the acceptance branch', async () => {
+    const base = await makeTempDir('fbd-git-');
+    const main = path.join(base, 'demo-app');
+    const branch = 'fix/2026-12-25_id_712374811';
+    const porcelain = [`worktree ${main}`, 'HEAD aaa', 'branch refs/heads/main', ''].join('\n');
+    const { exec, calls } = createExec([
+      { match: (m) => m.args.includes('worktree') && m.args.includes('list'), stdout: porcelain },
+    ]);
+    const git = new GitOps({ execFileImpl: exec });
+
+    const result = await git.syncAcceptanceCheckouts({ project: { path: main }, branch });
+    expect(result).toMatchObject({ ok: true, aligned: 0, skipped: 0 });
+    expect(result.message).toContain('没有本地 worktree 检出');
+    expect(calls).toHaveLength(1);
+  });
+
   it('cleanupWorktree removes (fallback --force) and prunes; amend commit runs only in worktree', async () => {
     const base = await makeTempDir('fbd-git-');
     const root = path.join(base, '.fbd-worktrees');
@@ -627,6 +665,60 @@ describe('GitOps worktrees (fake exec, never shells out)', () => {
     expect(mismatch).toMatchObject({ ok: false, localRemoved: false });
     expect(mismatch.message).toContain('不是当前 bug 的 fix/bug-* 分支');
     expect(mismatchExec.calls).toHaveLength(0);
+  });
+
+  it('cleanupWorktree refuses deleteBranches without a branch name before touching git', async () => {
+    const base = await makeTempDir('fbd-git-');
+    const root = path.join(base, '.fbd-worktrees');
+    const project = { path: path.join(base, 'demo-app'), title: 'demo-app' };
+    const wt = path.join(root, 'demo-app', 'wt-bug-8007');
+    const fsp = await import('node:fs/promises');
+    await fsp.mkdir(wt, { recursive: true });
+    const { exec, calls } = createExec([]);
+    const git = new GitOps({ execFileImpl: exec, worktreesRoot: root });
+
+    const result = await git.cleanupWorktree({ project, worktree: wt, deleteBranches: true });
+    expect(result).toMatchObject({
+      ok: false,
+      localRemoved: false,
+      localBranchDeleted: false,
+      remoteBranchDeleted: false,
+    });
+    expect(result.message).toContain('缺少要清理的修复分支名');
+    expect(calls).toHaveLength(0);
+  });
+
+  it('cleanupWorktree stops at a local branch deletion failure without touching the remote', async () => {
+    const base = await makeTempDir('fbd-git-');
+    const root = path.join(base, '.fbd-worktrees');
+    const project = { path: path.join(base, 'demo-app'), title: 'demo-app' };
+    const wt = path.join(root, 'demo-app', 'wt-bug-8008');
+    const fsp = await import('node:fs/promises');
+    await fsp.mkdir(wt, { recursive: true });
+    const { exec, calls } = createExec([
+      { match: (m) => m.key.includes(wt) && m.key.includes('rev-parse --abbrev-ref HEAD'), stdout: 'fix/bug-8008\n' },
+      { match: 'worktree remove', stdout: '' },
+      { match: 'worktree prune', stdout: '' },
+      { match: 'show-ref --verify --quiet refs/heads/fix/bug-8008', stdout: '' },
+      { match: 'branch -D fix/bug-8008', fail: true, stderr: 'fatal: cannot delete branch' },
+    ]);
+    const git = new GitOps({ execFileImpl: exec, worktreesRoot: root });
+
+    const result = await git.cleanupWorktree({
+      project,
+      worktree: wt,
+      branch: 'fix/bug-8008',
+      deleteBranches: true,
+    });
+    expect(result).toMatchObject({
+      ok: false,
+      localRemoved: true,
+      localBranchDeleted: false,
+      remoteBranchDeleted: false,
+    });
+    expect(result.message).toContain('本地分支 fix/bug-8008 删除失败');
+    expect(calls.some((c) => c.args.includes('get-url'))).toBe(false);
+    expect(calls.some((c) => c.args.includes('--delete'))).toBe(false);
   });
 
   it('default worktrees root is <project parent>/.fbd-worktrees/<project title>/wt-bug-<id>', () => {

@@ -228,6 +228,55 @@ describe('待修复池 → 单 bug 手动诊治 → 验收闭环', () => {
     expect(bug.worktreeCleanedAt).toBeUndefined();
   });
 
+  it('cleanup refuses while the bug is still active or in a busy status', async () => {
+    const h = await hostWithDefects([makeDefect('9008')]);
+    await h.service.refreshPending(h.requirement.id);
+    const bugKey = `${h.project.id}:9008`;
+    await h.service.startManualFix(bugKey);
+    await h.service.runner.waitForIdle();
+    await h.service.accept(bugKey);
+    const cleanupCalls = () => h.git.calls.filter(([name]) => name === 'cleanupWorktree').length;
+    const before = cleanupCalls();
+
+    h.service.runner.active.set(bugKey, {
+      runKey: 'in-flight',
+      controller: new AbortController(),
+      bugId: '9008',
+      startedAt: Date.now(),
+    });
+    const activeResult = await h.service.cleanupWorktree(bugKey);
+    h.service.runner.active.delete(bugKey);
+    expect(activeResult.ok).toBe(false);
+    expect(activeResult.message).toContain('缺陷正在修复中，不能清理 worktree');
+    expect(cleanupCalls()).toBe(before);
+
+    await h.service.registry.mutate((state) => {
+      state.bugs.find((b) => b.bugKey === bugKey).status = 'fixing';
+    });
+    const busyResult = await h.service.cleanupWorktree(bugKey);
+    expect(busyResult.ok).toBe(false);
+    expect(busyResult.message).toContain('缺陷正在修复中，不能清理 worktree');
+    expect(cleanupCalls()).toBe(before);
+    expect((await h.service.getBug(bugKey)).worktree).toBeTruthy();
+  });
+
+  it('cleanup refuses before calling git when the worktree is checked out on another branch', async () => {
+    const h = await hostWithDefects([makeDefect('9009')]);
+    await h.service.refreshPending(h.requirement.id);
+    const bugKey = `${h.project.id}:9009`;
+    await h.service.startManualFix(bugKey);
+    await h.service.runner.waitForIdle();
+    await h.service.accept(bugKey);
+    const before = h.git.calls.filter(([name]) => name === 'cleanupWorktree').length;
+    h.git.currentBranch = async () => 'fix/bug-9999';
+
+    const result = await h.service.cleanupWorktree(bugKey);
+    expect(result.ok).toBe(false);
+    expect(result.message).toContain('worktree 当前位于分支 fix/bug-9999');
+    expect(h.git.calls.filter(([name]) => name === 'cleanupWorktree')).toHaveLength(before);
+    expect((await h.service.getBug(bugKey)).worktree).toBeTruthy();
+  });
+
   it('accept 时飞书流转失败不会回滚本地验收；再次 accept 会重试流转', async () => {
     const h = await hostWithDefects([makeDefect('9101')]);
     await h.service.refreshPending(h.requirement.id);
@@ -430,6 +479,34 @@ describe('跨天返工沿用同一条本地验收分支', () => {
     const ensures = h.git.calls.filter(([name]) => name === 'ensureAcceptanceWorktree');
     expect(ensures).toHaveLength(2);
     expect(ensures[1][1].branch).toBe(firstBranch);
+  });
+
+  it('_acceptanceBranchFor 取同一需求最早 startedAt 的验收分支，忽略其他需求和空分支', async () => {
+    const h = await hostWithDefects([]);
+    const reqId = h.requirement.id;
+    await h.service.registry.mutate((state) => {
+      state.runs.push(
+        {
+          requirementId: reqId,
+          startedAt: '2026-12-28T02:00:00.000Z',
+          acceptanceBranch: 'fix/2026-12-28_id_712374811',
+        },
+        {
+          requirementId: reqId,
+          startedAt: '2026-12-26T02:00:00.000Z',
+          acceptanceBranch: 'fix/2026-12-26_id_712374811',
+        },
+        { requirementId: reqId, startedAt: '2026-12-20T02:00:00.000Z', acceptanceBranch: null },
+        {
+          requirementId: 'another-req',
+          startedAt: '2026-12-01T02:00:00.000Z',
+          acceptanceBranch: 'fix/2026-12-01_id_999999999',
+        },
+      );
+    });
+
+    expect(h.service.runner._acceptanceBranchFor(reqId)).toBe('fix/2026-12-26_id_712374811');
+    expect(h.service.runner._acceptanceBranchFor('missing-requirement')).toBeNull();
   });
 });
 
