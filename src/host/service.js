@@ -42,6 +42,15 @@ import { shouldAutoUnignore } from './decide.js';
 import { buildLogDoc } from './docbuilder.js';
 import { buildRunSummary } from './summary.js';
 import { parseRemoteUrl } from './remote-url.js';
+import {
+  getBuiltinSelfCheckPrompt,
+  getGlobalSelfCheckPrompt,
+  isGlobalSelfCheckPromptCustom,
+  normalizeSelfCheckPrompt,
+  removeProjectSelfCheckPrompt,
+  resolveProjectSelfCheckPrompt,
+  writeProjectSelfCheckPrompt,
+} from './self-check.js';
 
 function clone(value) {
   return value === undefined ? undefined : structuredClone(value);
@@ -64,6 +73,14 @@ function requireObject(value, message) {
 
 function isAbsolutePath(p) {
   return typeof p === 'string' && (/^[A-Za-z]:[\\/]/.test(p) || p.startsWith('/') || p.startsWith('\\\\'));
+}
+
+/** Optional prompt argument: undefined means "use the caller-selected default", blank is invalid. */
+function resolvePromptArg(value, fallback) {
+  if (value === undefined || value === null) return fallback;
+  const normalized = normalizeSelfCheckPrompt(value);
+  if (!normalized) throw new BugDoctorError('invalid_settings', '自检提示词不能为空。');
+  return normalized;
 }
 
 function isPlaceholderRequirementTitle(title, workItemId) {
@@ -314,6 +331,8 @@ export class BugDoctorService {
       dataDir: this.config.dataDir,
       notifyCard: state.settings.notifyCard !== false,
       requireRequirementId: state.settings.requireRequirementId !== false,
+      globalSelfCheckPrompt: getGlobalSelfCheckPrompt(state),
+      globalSelfCheckPromptIsCustom: isGlobalSelfCheckPromptCustom(state),
       credentials,
       globalImportAvailable,
       codeupOrgHint: firstYunxiao?.orgId ?? null,
@@ -337,7 +356,7 @@ export class BugDoctorService {
       rev: Number(state.rev) || 0,
       generatedAt: nowIsoOf(this.now()),
       now: nowIsoOf(this.now()),
-      projects: clone(state.projects ?? []),
+      projects: (state.projects ?? []).map((project) => this._projectView(project, state)),
       requirements: clone(state.requirements ?? []),
       triggers: clone(state.triggers ?? []),
       runs: clone(state.runs ?? []),
@@ -346,6 +365,16 @@ export class BugDoctorService {
       pendingSyncedAt: clone(state.pendingSyncedAt ?? {}),
       settings: this.buildSettingsView(state),
       health: clone(state.health ?? {}),
+    };
+  }
+
+  /** Project payload shown by the UI: effective prompt + whether the project file overrides it. */
+  _projectView(project, state = this.registry.state) {
+    const resolved = resolveProjectSelfCheckPrompt(state, project);
+    return {
+      ...clone(project),
+      selfCheckPrompt: resolved.prompt,
+      selfCheckPromptIsCustom: resolved.isCustom,
     };
   }
 
@@ -366,6 +395,7 @@ export class BugDoctorService {
           doctorLogDir: this.config.doctorLogDir,
           notifyCard: true,
           requireRequirementId: this.config.requireRequirementId !== false,
+          selfCheckPrompt: null,
           savedAt: null,
         },
         credentialMeta: null,
@@ -585,7 +615,7 @@ export class BugDoctorService {
   }
 
   /** Reject acceptance with feedback → log/registry rejected + immediate rework run. */
-  async reject(bugKey, feedback) {
+  async reject(bugKey, feedback, selfCheckPrompt) {
     const trimmed = requireString(feedback, '验收不通过时必须填写验收反馈。');
     const found = this._requireBug(bugKey);
     const bug = found.bug;
@@ -595,6 +625,11 @@ export class BugDoctorService {
     }
     const req = this._requireRequirement(bug.requirementId);
     const project = this._requireProject(req.projectId);
+    const previousPrompt = normalizeSelfCheckPrompt(bug.selfCheckPrompt);
+    const prompt = resolvePromptArg(
+      selfCheckPrompt,
+      previousPrompt || resolveProjectSelfCheckPrompt(this._state(), project).prompt,
+    );
     const at = this.now();
     const now = at.toISOString();
     const wasAwaiting = bug.status === 'completed' && bug.acceptanceStatus == null;
@@ -629,12 +664,18 @@ export class BugDoctorService {
     });
     const updated = this._findBugForService(bugKey);
     await this._writeLogFromBug(updated, req, project);
-    await this.runner.startSingleRun({ bugKey, trigger: 'rework', mode: 'rework', feedback: trimmed });
+    await this.runner.startSingleRun({
+      bugKey,
+      trigger: 'rework',
+      mode: 'rework',
+      feedback: trimmed,
+      selfCheckPrompt: prompt,
+    });
     return clone(this._findBugForService(bugKey) ?? updated);
   }
 
   /** Add a supplement note to a not_completed/interrupted bug and retry (reuses worktree). */
-  async addSupplement(bugKey, note) {
+  async addSupplement(bugKey, note, selfCheckPrompt) {
     const trimmed = requireString(note, '补充说明不能为空。');
     const found = this._requireBug(bugKey);
     const bug = found.bug;
@@ -646,6 +687,11 @@ export class BugDoctorService {
     }
     const req = this._requireRequirement(bug.requirementId);
     const project = this._requireProject(req.projectId);
+    const existingSnapshot = normalizeSelfCheckPrompt(bug.selfCheckPrompt);
+    const prompt = resolvePromptArg(
+      selfCheckPrompt,
+      existingSnapshot || resolveProjectSelfCheckPrompt(this._state(), project).prompt,
+    );
     const at = this.now();
     const now = at.toISOString();
     await this.registry.mutate((state) => {
@@ -677,7 +723,13 @@ export class BugDoctorService {
     const updated = this._findBugForService(bugKey);
     // The last recorded outcome is still `not_completed`; the new run is only being queued.
     await this._writeLogFromBug(updated, req, project, { statusOverride: 'not_completed' });
-    await this.runner.startSingleRun({ bugKey, trigger: 'manual', mode: 'rework', note: trimmed });
+    await this.runner.startSingleRun({
+      bugKey,
+      trigger: 'manual',
+      mode: 'rework',
+      note: trimmed,
+      selfCheckPrompt: prompt,
+    });
     return clone(this._findBugForService(bugKey) ?? updated);
   }
 
@@ -818,7 +870,7 @@ export class BugDoctorService {
       if (this.logger && typeof this.logger.warn === 'function')
         this.logger.warn('[feishu-bug-doctor] 追加 .gitignore 失败:', error?.message ?? error);
     }
-    return clone(project);
+    return this._projectView(project);
   }
 
   async removeProject(id) {
@@ -854,6 +906,25 @@ export class BugDoctorService {
         }
       }
     }
+    let promptUpdate;
+    if (input.selfCheckPrompt !== undefined) {
+      if (input.selfCheckPrompt === null) {
+        promptUpdate = null;
+      } else {
+        const normalized = normalizeSelfCheckPrompt(input.selfCheckPrompt);
+        if (!normalized) throw new BugDoctorError('invalid_settings', '自检提示词不能为空。');
+        promptUpdate = normalized;
+      }
+      try {
+        if (promptUpdate === null) await removeProjectSelfCheckPrompt(project.path);
+        else await writeProjectSelfCheckPrompt(project.path, promptUpdate);
+      } catch (error) {
+        throw new BugDoctorError(
+          'self_check_write_failed',
+          `保存项目自检提示词失败：${sanitizeMessage(error instanceof Error ? error.message : String(error))}`,
+        );
+      }
+    }
     await this.registry.mutate((state) => {
       const live = state.projects.find((p) => p.id === project.id);
       if (!live) return;
@@ -867,7 +938,7 @@ export class BugDoctorService {
       }
       live.updatedAt = this.now().toISOString();
     });
-    return clone(this._requireProject(project.id));
+    return this._projectView(this._requireProject(project.id));
   }
 
   /* -------------------------------------------------------------- requirement APIs */
@@ -1326,7 +1397,7 @@ export class BugDoctorService {
 
   /* ------------------------------------------------------------------------ fixes */
 
-  async startManualFix(bugKey, note) {
+  async startManualFix(bugKey, note, selfCheckPrompt) {
     const found = this._requireBug(requireString(bugKey, '缺少 bugKey'));
     const bug = found.bug;
     const inFlight = this.runner?.isInFlight(bugKey) || ['queued', 'fixing', 'self_check'].includes(bug.status);
@@ -1338,11 +1409,15 @@ export class BugDoctorService {
     }
     const noteText = typeof note === 'string' ? note.trim() : '';
     const mode = bug.status === 'not_completed' || bug.status === 'interrupted' ? 'rework' : 'first-fix';
+    const req = this._requireRequirement(bug.requirementId);
+    const project = this._requireProject(req.projectId);
+    const prompt = resolvePromptArg(selfCheckPrompt, resolveProjectSelfCheckPrompt(this._state(), project).prompt);
     const started = await this.runner.startSingleRun({
       bugKey,
       trigger: 'manual',
       mode,
       note: noteText || null,
+      selfCheckPrompt: prompt,
     });
     const latest = this._findBugForService(bugKey);
     return {
@@ -1395,6 +1470,17 @@ export class BugDoctorService {
         throw new BugDoctorError('invalid_settings', '「提交标题附带需求 ID」开关需要布尔值。');
       }
       next.requireRequirementId = inp.requireRequirementId;
+    }
+    if (inp.globalSelfCheckPrompt !== undefined) {
+      if (inp.globalSelfCheckPrompt === null) {
+        next.selfCheckPrompt = null;
+      } else if (typeof inp.globalSelfCheckPrompt !== 'string') {
+        throw new BugDoctorError('invalid_settings', '全局自检提示词必须是文本或 null。');
+      } else {
+        const normalized = normalizeSelfCheckPrompt(inp.globalSelfCheckPrompt);
+        if (!normalized) throw new BugDoctorError('invalid_settings', '全局自检提示词不能为空。');
+        next.selfCheckPrompt = normalized === getBuiltinSelfCheckPrompt() ? null : normalized;
+      }
     }
     const now = this.now().toISOString();
     await this.registry.mutate((state) => {
@@ -1862,7 +1948,7 @@ export class BugDoctorService {
       case 'getBug':
         return this.getBug(a[0]);
       case 'startManualFix':
-        return this.startManualFix(a[0], a[1]);
+        return this.startManualFix(a[0], a[1], a[2]);
       case 'abortFix':
         return this.abortFix(a[0]);
       case 'cleanupWorktree':
@@ -1870,9 +1956,9 @@ export class BugDoctorService {
       case 'accept':
         return this.accept(a[0]);
       case 'reject':
-        return this.reject(a[0], a[1]);
+        return this.reject(a[0], a[1], a[2]);
       case 'addSupplement':
-        return this.addSupplement(a[0], a[1]);
+        return this.addSupplement(a[0], a[1], a[2]);
       case 'setIgnore':
         return this.setIgnore(a[0], a[1]);
       case 'getSettings':

@@ -1,4 +1,4 @@
-import { ArrowRight, Clock, FolderPlus, Plus, Settings, TriangleAlert } from 'lucide-react';
+import { ArrowRight, ChevronRight, Clock, FileCheck2, FolderPlus, Plus, Settings, TriangleAlert } from 'lucide-react';
 import { ActionButton } from '../components/ActionButton';
 import { BugDoctorMark } from '../components/BugDoctorMark';
 import { Chip } from '../components/Chip';
@@ -18,6 +18,37 @@ import {
   projectStats,
   projectsWithUpcomingRuns,
 } from '../lib/format';
+
+function ProjectSelfCheckRow({ project, onOpen }: { project: Project; onOpen: () => void }) {
+  const { t } = useI18n();
+  return (
+    <div
+      className={`pc-prompt fbd-pc-prompt${project.selfCheckPromptIsCustom ? ' is-custom' : ''}`}
+      data-testid={`project-self-check-${project.id}`}
+    >
+      <span className="pc-prompt-ico">
+        <FileCheck2 size={14} aria-hidden />
+      </span>
+      <span className="pc-prompt-title">{t('自检提示词')}</span>
+      <span className="pc-prompt-state">
+        <span className="dot" aria-hidden />
+        {project.selfCheckPromptIsCustom ? t('项目自定义') : t('继承全局')}
+      </span>
+      <button
+        type="button"
+        className="pc-prompt-set"
+        aria-label={t('设置 {project} 的自检提示词', { project: project.title })}
+        onClick={(event) => {
+          event.stopPropagation();
+          onOpen();
+        }}
+      >
+        {t('设置')}
+        <ChevronRight size={12} aria-hidden />
+      </button>
+    </div>
+  );
+}
 
 function ProjectCard({ project, snapshot }: { project: Project; snapshot: Snapshot }) {
   const { actions } = useApp();
@@ -112,6 +143,7 @@ function ProjectCard({ project, snapshot }: { project: Project; snapshot: Snapsh
           <div className="pc-stats fbd-pc-stats-empty">{t('还没有诊治记录 · 配一个触发时间，今晚就能开始')}</div>
         )
       ) : null}
+      <ProjectSelfCheckRow project={project} onOpen={() => actions.openProjectSelfCheck(project.id)} />
       <div className="pc-foot">
         <span className="caption">
           {project.trellisOk

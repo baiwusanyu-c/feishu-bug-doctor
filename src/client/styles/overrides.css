@@ -3609,3 +3609,596 @@
   outline-offset: 2px;
   border-radius: 3px;
 }
+
+/* ------------------------------------------------------ self-check prompts */
+
+.fbd-dialog.fbd-selfcheck-dialog {
+  width: min(820px, calc(100vw - 32px)) !important;
+  max-width: 820px !important;
+}
+
+.fbd-selfcheck-scroll {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  flex: 1 1 auto;
+  min-height: 0;
+  /* The dialog itself is capped by GlassDialogContent. Let its flex column shrink the prompt
+     field so scrolling stays inside the textarea instead of around the whole dialog. The
+     glass-button canvas paints a few pixels outside its box; clip that decoration. */
+  overflow-x: hidden;
+  overflow-x: clip;
+  padding-right: 3px;
+  margin-right: -3px;
+}
+
+.fbd-selfcheck-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  min-width: 0;
+}
+
+.fbd-selfcheck-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  height: 38px;
+  flex: none;
+  border-radius: 12px;
+  background: var(--fbd-brand-bg);
+  color: var(--dsw-alias-brand-primary);
+  box-shadow: var(--fbd-glass-inset);
+}
+
+.fbd-selfcheck-titleblock {
+  min-width: 0;
+  flex: 1;
+}
+
+.fbd-selfcheck-dialog .fbd-selfcheck-title {
+  color: var(--dsw-alias-label-primary);
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 1.25;
+  letter-spacing: -0.02em;
+}
+
+.fbd-selfcheck-dialog .fbd-selfcheck-sub {
+  margin-top: 3px;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 11.5px;
+  line-height: 1.5;
+  opacity: 0.84;
+}
+
+.fbd-selfcheck-sub .mono {
+  font-size: 10.5px;
+}
+
+.fbd-selfcheck-headside {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: none;
+}
+
+.fbd-selfcheck-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 1px solid var(--fbd-glass-btn-border);
+  border-radius: 50%;
+  background: var(--fbd-glass-btn);
+  color: var(--dsw-alias-label-secondary);
+  cursor: pointer;
+}
+
+.fbd-selfcheck-close:hover {
+  background: var(--fbd-glass-btn-hover);
+  color: var(--dsw-alias-label-primary);
+}
+
+.fbd-selfcheck-close:focus-visible,
+.fbd-selfcheck-restore:focus-visible,
+.fbd-selfcheck-source-link:focus-visible {
+  outline: none;
+  box-shadow: var(--fbd-focus-ring);
+}
+
+.fbd-selfcheck-close:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.fbd-selfcheck-kicker {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 3px;
+  color: var(--fbd-fg-info);
+  font-size: 11px;
+  font-weight: 650;
+  line-height: 1.4;
+  letter-spacing: 0.02em;
+}
+
+.fbd-selfcheck-desc {
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12.5px;
+  line-height: 1.65;
+}
+
+.fbd-selfcheck-field {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+}
+
+.fbd-selfcheck-fieldhead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex: none;
+  gap: 12px;
+  margin-bottom: 6px;
+}
+
+.fbd-selfcheck-fieldhead label {
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.fbd-selfcheck-hint {
+  color: var(--dsw-alias-label-caption);
+  font-size: 11px;
+  line-height: 1.4;
+  text-align: right;
+}
+
+.fbd-selfcheck-hint.is-source {
+  color: var(--fbd-fg-info);
+  font-weight: 550;
+}
+
+.fbd-selfcheck-dialog .fbd-selfcheck-textarea {
+  display: block;
+  width: 100%;
+  height: 351px;
+  flex: 1 1 auto;
+  min-height: 80px;
+  padding: 14px 16px;
+  resize: none;
+  overflow-y: auto;
+  border: 1px solid var(--dsw-alias-border-l1);
+  border-radius: 16px;
+  outline: none;
+  background: var(--fbd-code-bg);
+  color: var(--fbd-code-fg);
+  font-family: var(--fbd-mono);
+  font-size: 11.7px;
+  line-height: 1.64;
+  white-space: pre-wrap;
+  box-shadow:
+    inset 0 1px 2px rgba(18, 45, 92, 0.04),
+    inset 0 1px 0 rgba(255, 255, 255, 0.6);
+}
+
+.fbd-selfcheck-dialog .fbd-selfcheck-textarea:focus-visible {
+  border-color: var(--fbd-focus-line);
+  box-shadow: var(--fbd-focus-ring);
+}
+
+.fbd-selfcheck-dialog .fbd-selfcheck-textarea:disabled {
+  opacity: 0.72;
+}
+
+.fbd-selfcheck-dialog .fbd-selfcheck-textarea.is-medium {
+  height: 363px;
+}
+
+.fbd-selfcheck-dialog .fbd-selfcheck-textarea.is-bug {
+  height: 370px;
+}
+
+.fbd-selfcheck-dialog .fbd-selfcheck-textarea.is-tall {
+  height: 415px;
+}
+
+.fbd-selfcheck-meta {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 7px;
+  min-height: 20px;
+  margin-top: 5px;
+  color: var(--dsw-alias-label-caption);
+  font-size: 10.5px;
+  line-height: 1.4;
+}
+
+.fbd-selfcheck-meta .sep {
+  width: 1px;
+  height: 10px;
+  background: var(--dsw-alias-border-l1);
+}
+
+.fbd-selfcheck-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  color: var(--dsw-alias-label-caption);
+  font-size: 11px;
+  line-height: 1.55;
+}
+
+.fbd-selfcheck-note > svg {
+  flex: none;
+  margin-top: 2px;
+}
+
+.fbd-selfcheck-storage {
+  font-size: 10.5px;
+}
+
+.fbd-selfcheck-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding-top: 12px;
+  margin-top: 1px;
+  border-top: 1px solid var(--dsw-alias-border-l1);
+}
+
+.fbd-selfcheck-footer-left {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+  min-width: 0;
+  color: var(--dsw-alias-label-caption);
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.fbd-selfcheck-footnote {
+  color: var(--dsw-alias-label-caption);
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.fbd-selfcheck-restore.fbd-text-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0;
+  font-size: 11.5px;
+  font-weight: 550;
+  white-space: nowrap;
+}
+
+.fbd-selfcheck-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  margin-left: auto;
+}
+
+.fbd-selfcheck-dialog .fbd-gbtn {
+  min-width: 104px;
+  height: 40px;
+  justify-content: center;
+}
+
+.fbd-selfcheck-dialog .fbd-selfcheck-actions .fbd-gbtn:last-child {
+  min-width: 116px;
+}
+
+.fbd-selfcheck-feedback {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 7px 10px;
+  border-left: 3px solid var(--fbd-warn-border);
+  border-radius: 0 9px 9px 0;
+  background: var(--fbd-warn-bg);
+  color: var(--dsw-alias-label-secondary);
+  font-size: 11.5px;
+  line-height: 1.55;
+}
+
+.fbd-selfcheck-feedback strong {
+  flex: none;
+  color: var(--fbd-fg-warn);
+  font-weight: 600;
+}
+
+.fbd-selfcheck-bugcontext {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+  padding: 8px 11px;
+  border: 1px solid var(--dsw-alias-border-l1);
+  border-radius: 11px;
+  background: var(--fbd-glass-input);
+  color: var(--dsw-alias-label-secondary);
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+.fbd-selfcheck-bugcontext > .mono {
+  color: var(--dsw-alias-label-caption);
+  font-size: 11px;
+}
+
+.fbd-selfcheck-bugcontext strong {
+  color: var(--dsw-alias-label-primary);
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.fbd-selfcheck-bugproject {
+  margin-left: auto;
+}
+
+.fbd-selfcheck-interrupted {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--fbd-fg-warn);
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.fbd-selfcheck-sourcebar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 38px;
+  padding: 6px 8px 6px 11px;
+  border: 1px solid var(--fbd-brand-border);
+  border-radius: 11px;
+  background: var(--fbd-brand-bg);
+  color: var(--fbd-fg-info);
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+.fbd-selfcheck-source-label {
+  color: var(--dsw-alias-label-secondary);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.fbd-selfcheck-sourcebar strong {
+  color: var(--dsw-alias-label-primary);
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.fbd-selfcheck-source-link.fbd-text-btn {
+  margin-left: auto;
+  padding: 0;
+  font-size: 11px;
+  font-weight: 550;
+  white-space: nowrap;
+}
+
+/* ------------------------------------------------ self-check prompt settings */
+
+.fbd-selfcheck-scope {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 11px;
+  margin-bottom: 13px;
+  border: 1px solid var(--fbd-brand-border);
+  border-radius: 11px;
+  background: var(--fbd-brand-bg);
+  color: var(--fbd-fg-info);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.fbd-selfcheck-scope strong {
+  color: var(--dsw-alias-label-primary);
+  font-weight: 650;
+}
+
+.fbd-selfcheck-settings-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 6px;
+}
+
+.fbd-selfcheck-settings-head label {
+  color: var(--dsw-alias-label-secondary);
+  font-size: 11.5px;
+  font-weight: 550;
+}
+
+.fbd-selfcheck-settings-head span {
+  color: var(--dsw-alias-label-caption);
+  font-size: 11px;
+  text-align: right;
+}
+
+.fbd-settings-card .fbd-selfcheck-settings-textarea {
+  display: block;
+  width: 100%;
+  height: 356px;
+  padding: 14px 16px;
+  resize: vertical;
+  overflow-y: auto;
+  border: 1px solid var(--dsw-alias-border-l1);
+  border-radius: 15px;
+  outline: none;
+  background: var(--fbd-code-bg);
+  color: var(--fbd-code-fg);
+  font-family: var(--fbd-mono);
+  font-size: 11.7px;
+  line-height: 1.64;
+  white-space: pre-wrap;
+  box-shadow:
+    inset 0 1px 2px rgba(18, 45, 92, 0.04),
+    inset 0 1px 0 rgba(255, 255, 255, 0.6);
+}
+
+.fbd-settings-card .fbd-selfcheck-settings-textarea:focus-visible {
+  border-color: var(--fbd-focus-line);
+  box-shadow: var(--fbd-focus-ring);
+}
+
+.fbd-settings-card .fbd-selfcheck-settings-textarea:disabled {
+  opacity: 0.72;
+}
+
+.fbd-selfcheck-meta-right {
+  margin-left: auto;
+}
+
+.fbd-settings-card-divider {
+  height: 1px;
+  margin-top: 12px;
+  background: linear-gradient(90deg, var(--dsw-alias-border-l1), transparent);
+}
+
+.fbd-selfcheck-settings-foot {
+  align-items: center;
+}
+
+.fbd-selfcheck-save-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.fbd-selfcheck-settings-footnote {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 2px;
+  color: var(--dsw-alias-label-caption);
+  font-size: 11px;
+  line-height: 1.55;
+}
+
+/* ----------------------------------------------- project-card prompt entry */
+
+.fbd-pc-prompt {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 38px;
+  margin-top: 1px;
+  padding: 4px 6px 4px 10px;
+  border: 1px solid var(--fbd-neutral-border);
+  border-radius: 11px;
+  background: var(--fbd-neutral-bg);
+}
+
+.fbd-pc-prompt.is-custom {
+  border-color: var(--fbd-brand-border);
+  background: var(--fbd-brand-bg);
+}
+
+.fbd-pc-prompt .pc-prompt-ico {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 23px;
+  height: 23px;
+  flex: none;
+  border-radius: 7px;
+  background: var(--dsw-alias-bg-layer-1);
+  color: var(--dsw-alias-label-secondary);
+}
+
+.fbd-pc-prompt.is-custom .pc-prompt-ico {
+  color: var(--dsw-alias-brand-primary);
+}
+
+.fbd-pc-prompt .pc-prompt-title {
+  color: var(--dsw-alias-label-secondary);
+  font-size: 11.5px;
+  font-weight: 550;
+  white-space: nowrap;
+}
+
+.fbd-pc-prompt .pc-prompt-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--dsw-alias-label-caption);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.fbd-pc-prompt .pc-prompt-state .dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.fbd-pc-prompt.is-custom .pc-prompt-state {
+  color: var(--dsw-alias-brand-primary);
+  font-weight: 550;
+}
+
+.fbd-pc-prompt .pc-prompt-set {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 28px;
+  margin-left: auto;
+  padding: 0 9px 0 11px;
+  border: 1px solid var(--fbd-glass-btn-border);
+  border-radius: 999px;
+  background: var(--fbd-glass-btn);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.78);
+  color: var(--dsw-alias-label-primary);
+  font-size: 11px;
+  font-weight: 550;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.fbd-pc-prompt .pc-prompt-set:hover {
+  background: var(--fbd-glass-btn-hover);
+}
+
+.fbd-pc-prompt .pc-prompt-set:focus-visible {
+  outline: none;
+  box-shadow: var(--fbd-focus-ring);
+}
+
+@media (max-width: 640px) {
+  .fbd-selfcheck-dialog .fbd-selfcheck-footer {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .fbd-selfcheck-actions {
+    width: 100%;
+  }
+
+  .fbd-selfcheck-actions > button {
+    flex: 1;
+  }
+}

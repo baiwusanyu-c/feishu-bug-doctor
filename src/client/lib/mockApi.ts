@@ -12,6 +12,7 @@ import {
   type ListRunsResult,
   type LoadRunsQuery,
   type Project,
+  type ProjectConfigPatch,
   type ProjectProbe,
   type RefreshPendingResult,
   type RemoteRequirement,
@@ -30,9 +31,11 @@ import {
   type VerifyResult,
 } from '../types';
 import { bugGroupOf, describeTrigger } from './format';
+import { normalizeSelfCheckPrompt } from './selfCheckPrompt';
 import {
   createDemoSnapshot,
   DEMO_BRANCHES,
+  DEMO_BUILTIN_SELF_CHECK_PROMPT,
   DEMO_NOW,
   DEMO_PROJECT_ID,
   DEMO_REQ_ID,
@@ -152,6 +155,7 @@ export class MockBugDoctorApi implements BugDoctorApi {
   private snapshot: Snapshot;
   private readonly listeners = new Set<FrameListener>();
   private pendingRefreshCalls = 0;
+  private readonly builtinSelfCheckPrompt = normalizeSelfCheckPrompt(DEMO_BUILTIN_SELF_CHECK_PROMPT);
 
   constructor(initial?: Snapshot) {
     this.snapshot = initial ? clone(initial) : createDemoSnapshot();
@@ -248,6 +252,13 @@ export class MockBugDoctorApi implements BugDoctorApi {
     return `D:\\chapanda-project\\.fbd-worktrees\\${project?.title ?? 'project'}\\wt-bug-${bug.bugId}`;
   }
 
+  private resolveBugSelfCheckPrompt(value: string | undefined, fallback: string): string {
+    if (value === undefined) return normalizeSelfCheckPrompt(fallback);
+    const normalized = normalizeSelfCheckPrompt(value);
+    if (!normalized) throw new BugDoctorApiError('invalid_settings', '自检提示词不能为空。');
+    return normalized;
+  }
+
   // ---------------------------------------------------------------- projects
 
   async probeProject(path: string): Promise<ProjectProbe> {
@@ -305,6 +316,8 @@ export class MockBugDoctorApi implements BugDoctorApi {
       trellisWarnings: probe.trellisWarnings ?? [],
       branches: probe.branches ?? ['main'],
       statusMapping: { pending: '待处理', processing: '处理中', verifying: '待验证' },
+      selfCheckPrompt: this.snapshot.settings.globalSelfCheckPrompt,
+      selfCheckPromptIsCustom: false,
       createdAt: now,
       updatedAt: now,
     };
@@ -326,11 +339,22 @@ export class MockBugDoctorApi implements BugDoctorApi {
     this.emit();
   }
 
-  async updateProjectConfig(id: string, patch: Partial<Pick<Project, 'statusMapping'>>): Promise<Project> {
+  async updateProjectConfig(id: string, patch: ProjectConfigPatch): Promise<Project> {
     const project = this.snapshot.projects.find((p) => p.id === id);
     if (!project) throw new BugDoctorApiError('not_found', '项目不存在。');
     if (patch.statusMapping) {
       project.statusMapping = { ...project.statusMapping, ...patch.statusMapping };
+    }
+    if (patch.selfCheckPrompt !== undefined) {
+      if (patch.selfCheckPrompt === null) {
+        project.selfCheckPromptIsCustom = false;
+        project.selfCheckPrompt = this.snapshot.settings.globalSelfCheckPrompt;
+      } else {
+        const normalized = normalizeSelfCheckPrompt(patch.selfCheckPrompt);
+        if (!normalized) throw new BugDoctorApiError('invalid_settings', '自检提示词不能为空。');
+        project.selfCheckPrompt = normalized;
+        project.selfCheckPromptIsCustom = true;
+      }
     }
     project.updatedAt = nowIso();
     this.emit();
@@ -525,7 +549,7 @@ export class MockBugDoctorApi implements BugDoctorApi {
 
   // ------------------------------------------------------------------- fixes
 
-  async startManualFix(bugKey: string, note?: string): Promise<StartFixResult> {
+  async startManualFix(bugKey: string, note?: string, selfCheckPrompt?: string): Promise<StartFixResult> {
     const found = this.findBug(bugKey);
     const bug = found.bug;
     if (bugGroupOf(bug) === 'fixing') {
@@ -540,6 +564,11 @@ export class MockBugDoctorApi implements BugDoctorApi {
       throw new BugDoctorApiError('conflict', '该缺陷当前不在可诊治状态。');
     }
     const req = this.requirementById(bug.requirementId);
+    const project = this.snapshot.projects.find((p) => p.id === bug.projectId);
+    bug.selfCheckPrompt = this.resolveBugSelfCheckPrompt(
+      selfCheckPrompt,
+      project?.selfCheckPrompt ?? this.snapshot.settings.globalSelfCheckPrompt,
+    );
     const run = this.newManualRun(
       req.id,
       bug.status === 'not_completed' || bug.status === 'interrupted' ? 'manual' : 'manual',
@@ -673,11 +702,18 @@ export class MockBugDoctorApi implements BugDoctorApi {
     };
   }
 
-  async reject(bugKey: string, feedback: string): Promise<Bug> {
+  async reject(bugKey: string, feedback: string, selfCheckPrompt?: string): Promise<Bug> {
     const trimmed = feedback.trim();
     if (!trimmed) throw new BugDoctorApiError('invalid_feedback', '验收不通过时必须填写验收反馈。');
     const bug = this.findBug(bugKey).bug;
     if (bug.acceptanceStatus === 'accepted') throw new BugDoctorApiError('conflict', '已通过的验收不能改为不通过。');
+    const project = this.snapshot.projects.find((p) => p.id === bug.projectId);
+    const previousPrompt = normalizeSelfCheckPrompt(bug.selfCheckPrompt);
+    const selectedPrompt = this.resolveBugSelfCheckPrompt(
+      selfCheckPrompt,
+      previousPrompt || (project?.selfCheckPrompt ?? this.snapshot.settings.globalSelfCheckPrompt),
+    );
+    bug.selfCheckPrompt = selectedPrompt;
     const wasAwaiting = bug.status === 'completed' && bug.acceptanceStatus === null;
     bug.acceptanceStatus = 'rejected';
     bug.acceptanceFeedback = trimmed;
@@ -707,13 +743,17 @@ export class MockBugDoctorApi implements BugDoctorApi {
     return clone(bug);
   }
 
-  async addSupplement(bugKey: string, note: string): Promise<Bug> {
+  async addSupplement(bugKey: string, note: string, selfCheckPrompt?: string): Promise<Bug> {
     const trimmed = note.trim();
     if (!trimmed) throw new BugDoctorApiError('invalid_note', '补充说明不能为空。');
     const bug = this.findBug(bugKey).bug;
     if (bug.status !== 'not_completed' && bug.status !== 'interrupted') {
       throw new BugDoctorApiError('conflict', '只有无法修复或已中断的缺陷可以补充说明后重试。');
     }
+    const project = this.snapshot.projects.find((p) => p.id === bug.projectId);
+    const previousPrompt = normalizeSelfCheckPrompt(bug.selfCheckPrompt);
+    const fallbackPrompt = previousPrompt || (project?.selfCheckPrompt ?? this.snapshot.settings.globalSelfCheckPrompt);
+    bug.selfCheckPrompt = this.resolveBugSelfCheckPrompt(selfCheckPrompt, fallbackPrompt);
     bug.supplementNote = trimmed;
     bug.reworkCount += 1;
     bug.status = 'fixing';
@@ -812,6 +852,25 @@ export class MockBugDoctorApi implements BugDoctorApi {
         throw new BugDoctorApiError('invalid_settings', '「提交标题附带需求 ID」开关需要布尔值。');
       }
       settings.requireRequirementId = patch.requireRequirementId;
+    }
+    if (patch.globalSelfCheckPrompt !== undefined) {
+      if (patch.globalSelfCheckPrompt === null) {
+        settings.globalSelfCheckPrompt = this.builtinSelfCheckPrompt;
+        settings.globalSelfCheckPromptIsCustom = false;
+      } else if (typeof patch.globalSelfCheckPrompt !== 'string') {
+        throw new BugDoctorApiError('invalid_settings', '全局自检提示词必须是文本或 null。');
+      } else {
+        const normalized = normalizeSelfCheckPrompt(patch.globalSelfCheckPrompt);
+        if (!normalized) throw new BugDoctorApiError('invalid_settings', '全局自检提示词不能为空。');
+        const isDefault = normalized === this.builtinSelfCheckPrompt;
+        settings.globalSelfCheckPrompt = isDefault ? this.builtinSelfCheckPrompt : normalized;
+        settings.globalSelfCheckPromptIsCustom = !isDefault;
+      }
+      for (const project of this.snapshot.projects) {
+        if (!project.selfCheckPromptIsCustom) {
+          project.selfCheckPrompt = settings.globalSelfCheckPrompt;
+        }
+      }
     }
     settings.savedAt = nowIso();
     this.emit();

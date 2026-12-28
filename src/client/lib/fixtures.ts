@@ -9,6 +9,7 @@ import type {
   Snapshot,
   Trigger,
 } from '../types';
+import defaultSelfCheckPromptRaw from '../../host/prompts/self-check.md?raw';
 
 /**
  * Storybook / Playwright / local-preview seed, transcribed from the Artideck 1:1 boards
@@ -23,6 +24,10 @@ export const DEMO_PROJECT_ID = 'proj-panda';
 export const DEMO_RUN_KEY = '712374811@2026-12-23';
 export const DEMO_BUG_KEY = 'proj-panda:7897944646';
 export const DEMO_ACCEPTANCE_BRANCH = 'fix/2026-12-23_id_712374811';
+
+export const DEMO_BUILTIN_SELF_CHECK_PROMPT = defaultSelfCheckPromptRaw.trim();
+export const DEMO_PROJECT_SELF_CHECK_PROMPT = `${DEMO_BUILTIN_SELF_CHECK_PROMPT}\n\n8. **项目补充**：涉及报表分页或导出的改动，同时核对 1440 与 1024 宽度。`;
+export const DEMO_BUG_SELF_CHECK_PROMPT = `${DEMO_BUILTIN_SELF_CHECK_PROMPT}\n\n8. **上次返工保留**：涉及报表分页或导出的改动，同时核对 1440 与 1024 宽度。`;
 
 const D = '2026-12-23';
 const D22 = '2026-12-22';
@@ -88,6 +93,8 @@ export const DEMO_SETTINGS: SettingsView = {
   dataDir: 'D:\\dsh-default-workspace\\feishu-bug-doctor',
   notifyCard: true,
   requireRequirementId: true,
+  globalSelfCheckPrompt: DEMO_BUILTIN_SELF_CHECK_PROMPT,
+  globalSelfCheckPromptIsCustom: false,
   credentials: CREDENTIALS,
   globalImportAvailable: true,
   codeupOrgHint: '6489c0a1d2963c5649be4bc5',
@@ -112,6 +119,8 @@ export const DEMO_PROJECTS: Project[] = [
     trellisWarnings: [],
     branches: ['main', 'feature/data-panel-2', 'feature/mobile-adapt', 'release/v1.4'],
     statusMapping: { pending: '待处理', processing: '处理中', verifying: '待验证' },
+    selfCheckPrompt: DEMO_PROJECT_SELF_CHECK_PROMPT,
+    selfCheckPromptIsCustom: true,
     createdAt: at('2026-12-01', '10:00'),
     updatedAt: at(D, '11:30'),
   },
@@ -129,6 +138,8 @@ export const DEMO_PROJECTS: Project[] = [
     trellisWarnings: [],
     branches: ['main', 'feature/report-filter'],
     statusMapping: { pending: '待处理', processing: '处理中', verifying: '待验证' },
+    selfCheckPrompt: DEMO_BUILTIN_SELF_CHECK_PROMPT,
+    selfCheckPromptIsCustom: false,
     createdAt: at('2026-12-02', '10:00'),
     updatedAt: at(D, '11:30'),
   },
@@ -146,6 +157,8 @@ export const DEMO_PROJECTS: Project[] = [
     trellisWarnings: [],
     branches: ['main', 'perf/virtual-list'],
     statusMapping: { pending: '待处理', processing: '处理中', verifying: '待验证' },
+    selfCheckPrompt: DEMO_BUILTIN_SELF_CHECK_PROMPT,
+    selfCheckPromptIsCustom: false,
     createdAt: at('2026-12-03', '10:00'),
     updatedAt: at(D, '11:30'),
   },
@@ -163,6 +176,8 @@ export const DEMO_PROJECTS: Project[] = [
     trellisWarnings: ['未找到 .trellis/skills/trellis-start'],
     branches: ['main'],
     statusMapping: { pending: '待处理', processing: '处理中', verifying: '待验证' },
+    selfCheckPrompt: DEMO_BUILTIN_SELF_CHECK_PROMPT,
+    selfCheckPromptIsCustom: false,
     createdAt: at('2026-12-04', '10:00'),
     updatedAt: at(D, '11:30'),
   },
@@ -485,6 +500,7 @@ interface AwaitingSeed {
   statusDetail?: string;
   reworkFeedback?: string;
   phases?: BugPhase[];
+  selfCheckPrompt?: string;
 }
 
 function defaultPhases(bugId: string, title: string, rounds: number, mrNum: number, feedback?: string): BugPhase[] {
@@ -665,6 +681,7 @@ function makeAwaiting(seed: AwaitingSeed): Bug {
     commitHash: `a1b2c3d${bugId.slice(-4)}`,
     mr: mr(mrNum, bugId, { merged: false }),
     selfCheck: { rounds: selfCheckRounds, passed: true, residual: [] },
+    selfCheckPrompt: seed.selfCheckPrompt ?? DEMO_BUG_SELF_CHECK_PROMPT,
     sessionId: `dsh-session-${bugId}`,
     fixSummary: seed.fixSummary,
     phases: seed.phases ?? defaultPhases(bugId, title, selfCheckRounds, mrNum, seed.reworkFeedback),

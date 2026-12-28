@@ -297,7 +297,10 @@ test.describe('P6 · 设置', () => {
       await expect(page.getByText(removed)).toHaveCount(0);
     }
     const textLength = (await page.locator('.fbd-settings-col').innerText()).length;
-    expect(textLength).toBeLessThan(900);
+    // The new self-check prompt area adds one explanation and one status row. Keep the general
+    // settings copy concise without treating the editable prompt itself (a textarea value, not
+    // innerText) as helper prose.
+    expect(textLength).toBeLessThan(1100);
   });
 
   test('verification results sit below action rows without moving buttons, and toasts clear the DSH window controls', async ({

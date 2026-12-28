@@ -133,6 +133,7 @@ export function buildFixPrompt({
   worktree,
   branch,
   selfCheckMaxRounds = 3,
+  selfCheckPrompt = null,
   feedback = null,
   note = null,
   attachments = [],
@@ -166,7 +167,8 @@ export function buildFixPrompt({
     selfCheckMaxRounds: String(selfCheckMaxRounds),
     defectDetails: formatDefectDetails(defect),
     attachments: formatAttachments(attachments),
-    selfCheckChecklist: getSelfCheckChecklist(),
+    selfCheckChecklist:
+      typeof selfCheckPrompt === 'string' && selfCheckPrompt.trim() ? selfCheckPrompt.trim() : getSelfCheckChecklist(),
     reworkModeLabel: feedback ? '验收不通过反馈' : note ? '补充说明' : '未提供说明',
     reworkNote: feedback || note || '（无）',
     reworkCount: String(bug?.reworkCount ?? 0),

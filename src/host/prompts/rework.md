@@ -23,7 +23,7 @@
 1. 读反馈，并用 `git log origin/{{developmentBranch}}..HEAD`、`git diff origin/{{developmentBranch}}...HEAD` 了解上一轮：不回退正确部分，只改反馈处；与描述冲突以反馈为准并说明。
 2. 若已修复/无法复现：**不要**只补测试/文档/Trellis 归档，不提交、不建任务；直接 `doctor_report` 传 `outcome: "not_completed"` + `reason_code: "cannot_reproduce"` 并写证据（纯测试/文档会被判无法复现）。
 3. 有 `.trellis/` 则读 `AGENTS.md`/`.trellis/spec/**`，延续/新建任务 + PRD 并归档；否则简化流程。改动最小，不碰无关文件。
-4. 派独立子代理按七项清单只评不改；主会话修复并重检，最多 {{selfCheckMaxRounds}} 轮，通过前不提交。
+4. 派独立子代理按自检清单只评不改；主会话修复并重检，最多 {{selfCheckMaxRounds}} 轮，通过前不提交。
 5. **追加提交**（勿 amend）：
    - 标题：`{{commitSubjectFormat}}`
    {{requirementIdCommitRule}}
@@ -31,6 +31,6 @@
    - 身份用上文；勿用 `--author` / `-c user.email` 改地址或 `BUG_DOCTOR`。
 6. 结束前**必须调用 `doctor_report`**（`bug_id`={{bugId}}）：传 `fix_summary`（五段式）、`self_check`（rounds/passed/residual）、`evidence`（反馈处理/测试）；`outcome` 仅 `completed` / `not_completed`（仅改了生产代码且自检通过才 `completed`）；未完成加 `reason_code` + `reason`；工具不可用则同结构 JSON 放回复。
 
-## 七项自检清单
+## 自检清单
 
 {{selfCheckChecklist}}

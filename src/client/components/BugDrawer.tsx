@@ -400,7 +400,7 @@ export function BugDrawer() {
             <AcceptForm
               key={bug.bugKey}
               onAccept={() => actions.acceptBug(bug.bugKey)}
-              onReject={(feedback) => actions.rejectBug(bug.bugKey, feedback)}
+              onReject={(feedback) => actions.requestRework(bug.bugKey, feedback)}
             />
           )}
           {group === 'unfixable' && (
@@ -427,7 +427,7 @@ export function BugDrawer() {
                   size="sm"
                   icon={<RotateCcw size={13} aria-hidden />}
                   onClick={() => {
-                    void actions.addSupplement(
+                    void actions.requestContinueFix(
                       bug.bugKey,
                       bug.supplementNote?.trim() || bug.acceptanceFeedback?.trim() || '继续完成被中断的修复',
                     );

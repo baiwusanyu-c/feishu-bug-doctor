@@ -12,6 +12,12 @@ export type ConfirmAction =
   | { type: 'cleanupAllWorktrees'; bugKeys: string[] }
   | { type: 'deleteTrigger'; triggerId: string };
 
+export type SelfCheckDialogTarget =
+  | { kind: 'project'; projectId: string }
+  | { kind: 'manual'; bugKey: string; note?: string | null }
+  | { kind: 'rework'; bugKey: string; feedback: string }
+  | { kind: 'continue'; bugKey: string; note: string };
+
 export type DialogState =
   | { kind: 'add-project'; prefill?: string }
   | { kind: 'add-requirement'; projectId: string }
@@ -26,9 +32,10 @@ export type DialogState =
       action: ConfirmAction;
     }
   | { kind: 'log'; projectId: string; relPath: string; title: string }
-  | { kind: 'info'; title: string; message: string };
+  | { kind: 'info'; title: string; message: string }
+  | { kind: 'self-check'; target: SelfCheckDialogTarget };
 
-export type SettingsSection = 'feishu' | 'platform' | 'notify' | 'defaults';
+export type SettingsSection = 'feishu' | 'platform' | 'notify' | 'defaults' | 'self-check';
 
 export interface AppState {
   snapshot: Snapshot | null;

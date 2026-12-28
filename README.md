@@ -75,12 +75,14 @@ Open **Bug doctor → Settings** and:
 4. Under **Projects**, choose **Add project** and select a local repository. Trellis is checked before the project is linked.
 5. Open **Requirements & schedules**, add a requirement by link or id (or load your Feishu requirements), pick its development branch, and add one or more triggers.
 6. Wait for a trigger, or open **Bug board → Pending fixes**, click **Refresh pending**, and use **Fix now** on a bug.
+7. Self-check prompts have three levels: **Settings → Self-check prompt** edits the global default; **Self-check prompt → Settings** on a project card overrides it for that project (saved to `<project>/.doctor/self-check.md`, never added to `.gitignore` automatically — whether to commit it is your call). **Fix now** defaults to the project's effective prompt; **rework** and **continue after interruption** default to this bug's last saved prompt, and an edit becomes the default for the next round. Scheduled runs show no dialog, use the project's current prompt, and save it as that bug's snapshot.
 
 Set each project's **Status name mapping** to the workflow names used in your Feishu space. The pull entry defaults to 待处理; accepting uses the two configured target states in order.
 
 Files written by the plugin:
 
 - `<project>/.doctor-log/`: acceptance records (added to `.gitignore`).
+- `<project>/.doctor/self-check.md`: a project's optional self-check prompt override; never added to `.gitignore` or committed automatically.
 - `<dataDir>/`: registry, run history, locks, and downloaded attachments.
 - `<project parent>/.fbd-worktrees/`: bug and acceptance worktrees, kept until you clean them up.
 
@@ -101,7 +103,7 @@ Read [DESIGN.md](DESIGN.md) before changing colors, and edit the semantic tokens
 ## Limits
 
 - The acceptance branch is local only. Bug doctor never pushes it or creates a roll-up MR, and it does not merge individual bug MR/PRs.
-- Source edits happen only in plugin-managed worktrees. Outside them, the plugin writes `.doctor-log/` in the project root and files under `dataDir`.
+- Source edits happen only in plugin-managed worktrees. Outside them, the plugin writes `.doctor-log/` in the project root, an explicitly saved project self-check prompt under `.doctor/`, and files under `dataDir`.
 - Feishu writes are narrow: acceptance advances bug states using the project's configured status names.
 - Credentials stay on this machine and are redacted in error messages. Do not put tokens or webhook secrets in issues or logs.
 - This is an early release candidate. Verify it on a low-risk project before scheduling unattended runs.

@@ -88,6 +88,9 @@ test.describe('P3 / P3b / P4 · 缺陷工作台与验收抽屉', () => {
     await page.getByTestId('accept-feedback').fill('A4 打印右侧仍被裁掉 8px');
     await expect(submit).toBeEnabled();
     await submit.click();
+    await expect(page.getByTestId('bug-self-check-dialog')).toBeVisible();
+    await page.getByTestId('confirm-self-check').click();
+    await expect(page.getByTestId('bug-self-check-dialog')).toHaveCount(0);
     await expect(page.getByTestId('bug-drawer')).toHaveCount(0);
     await expect(page.getByTestId('group-tab-fixing')).toHaveAttribute('aria-selected', 'true');
     const reworkRow = page.locator('[data-bug-key="proj-panda:7897944646"][data-group="fixing"]');
@@ -123,6 +126,9 @@ test.describe('P3 / P3b / P4 · 缺陷工作台与验收抽屉', () => {
     await expect(page.getByText(/「立即诊治」只在待修复行出现/)).toBeVisible();
 
     await page.getByTestId('start-fix-7897944705').click();
+    await expect(page.getByTestId('bug-self-check-dialog')).toBeVisible();
+    await page.getByTestId('confirm-self-check').click();
+    await expect(page.getByTestId('bug-self-check-dialog')).toHaveCount(0);
     await expect(page.getByTestId('group-tab-fixing')).toHaveAttribute('aria-selected', 'true');
     const fixingRow = page.locator('[data-bug-key="proj-panda:7897944705"][data-group="fixing"]');
     await expect(fixingRow).toBeVisible();

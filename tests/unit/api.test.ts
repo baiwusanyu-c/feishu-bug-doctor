@@ -36,6 +36,25 @@ describe('createHttpBugDoctorApi', () => {
     expect(typeof fetchImpl).toBe('function');
   });
 
+  it('passes self-check prompt edits through the existing positional RPC methods', async () => {
+    const bodies: unknown[] = [];
+    const fetchImpl = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      bodies.push(JSON.parse(String(init?.body)));
+      return jsonResponse({ ok: true, value: {} });
+    }) as unknown as typeof fetch;
+    const api = createHttpBugDoctorApi({ fetchImpl });
+    await api.updateProjectConfig('proj-1', { selfCheckPrompt: '项目清单' });
+    await api.startManualFix('proj-1:1', undefined, '手动清单');
+    await api.reject('proj-1:1', '需调整', '返工清单');
+    await api.addSupplement('proj-1:1', '继续', '续修清单');
+    expect(bodies).toEqual([
+      { method: 'updateProjectConfig', args: ['proj-1', { selfCheckPrompt: '项目清单' }] },
+      { method: 'startManualFix', args: ['proj-1:1', null, '手动清单'] },
+      { method: 'reject', args: ['proj-1:1', '需调整', '返工清单'] },
+      { method: 'addSupplement', args: ['proj-1:1', '继续', '续修清单'] },
+    ]);
+  });
+
   it('turns ok:false and HTTP errors into BugDoctorApiError with the host code', async () => {
     const fail = vi.fn(async () =>
       jsonResponse({ ok: false, error: { code: 'branch_not_found', message: '远端分支不存在' } }),

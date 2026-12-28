@@ -262,7 +262,7 @@ export function BugRow({ bug, group: forcedGroup }: BugRowProps) {
               size="sm"
               icon={<Play size={13} />}
               loading={busy}
-              onClick={() => actions.startManualFix(bug.bugKey)}
+              onClick={() => actions.requestManualFix(bug.bugKey)}
               data-testid={`start-fix-${bug.bugId}`}
             >
               {t('立即诊治')}
@@ -285,7 +285,7 @@ export function BugRow({ bug, group: forcedGroup }: BugRowProps) {
             icon={<RotateCcw size={13} />}
             loading={Boolean(state.busy[`supplement:${bug.bugKey}`])}
             onClick={() =>
-              actions.addSupplement(
+              void actions.requestContinueFix(
                 bug.bugKey,
                 bug.supplementNote?.trim() || bug.acceptanceFeedback?.trim() || '继续完成被中断的修复',
               )
@@ -376,7 +376,7 @@ export function BugRow({ bug, group: forcedGroup }: BugRowProps) {
               tone="clear"
               size="sm"
               loading={busy}
-              onClick={() => actions.startManualFix(bug.bugKey)}
+              onClick={() => actions.requestManualFix(bug.bugKey)}
               data-testid={`retry-fix-${bug.bugId}`}
             >
               {t('重试')}

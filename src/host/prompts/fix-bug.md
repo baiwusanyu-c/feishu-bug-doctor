@@ -29,14 +29,14 @@
 
 1. **Trellis**：有 `.trellis/` 时读 `AGENTS.md` 与 `.trellis/spec/**`，按 `trellis-start` 建任务 + PRD（`python ./.trellis/scripts/task.py create ...`）→ 实现 → `trellis-finish-work` 归档；无则简化流程并说明。
 2. **实现**：最小、正确、符合规范；不过度设计，不碰无关文件。
-3. **独立自检**：派独立子代理（只评不改）按七项清单评审本次 diff；主会话修复并重检，最多 {{selfCheckMaxRounds}} 轮，通过前不提交。
+3. **独立自检**：派独立子代理（只评不改）按下方自检清单评审本次 diff；主会话修复并重检，最多 {{selfCheckMaxRounds}} 轮，通过前不提交。
 4. **提交**（通过自检且确有生产改动）：
    - 标题：`{{commitSubjectFormat}}`，例如 `{{commitSubjectExample}}`。
    {{requirementIdCommitRule}}
    - 正文末行：`Co-Authored-By: Claude Opus 4.7 <noreply@anthropic.com>`。
    - 身份用上文；勿用 `--author` / `-c user.email` 改地址或 `BUG_DOCTOR` 占位；只提交本 worktree 改动，已有本轮合规提交则勿重复。
 
-## 七项自检清单（只评不改）
+## 自检清单（只评不改）
 
 {{selfCheckChecklist}}
 

@@ -240,15 +240,17 @@ export function createHttpBugDoctorApi(options: HttpBugDoctorApiOptions = {}): B
     listBugs: (filter?: ListBugsFilter) => call<Bug[]>('listBugs', [filter ?? {}]),
     getBug: (bugKey) => call<Bug>('getBug', [bugKey]),
 
-    startManualFix: (bugKey, note?: string) => call<StartFixResult>('startManualFix', [bugKey, note]),
+    startManualFix: (bugKey, note?: string, selfCheckPrompt?: string) =>
+      call<StartFixResult>('startManualFix', [bugKey, note, selfCheckPrompt]),
     abortFix: async (bugKey) => {
       await call<void>('abortFix', [bugKey]);
     },
     cleanupWorktree: (bugKey) => call<CleanupResult>('cleanupWorktree', [bugKey]),
 
     accept: (bugKey) => call<AcceptResult>('accept', [bugKey]),
-    reject: (bugKey, feedback) => call<Bug>('reject', [bugKey, feedback]),
-    addSupplement: (bugKey, note) => call<Bug>('addSupplement', [bugKey, note]),
+    reject: (bugKey, feedback, selfCheckPrompt?: string) => call<Bug>('reject', [bugKey, feedback, selfCheckPrompt]),
+    addSupplement: (bugKey, note, selfCheckPrompt?: string) =>
+      call<Bug>('addSupplement', [bugKey, note, selfCheckPrompt]),
     setIgnore: (bugKey, on) => call<Bug>('setIgnore', [bugKey, on]),
 
     getSettings: () => call<SettingsView>('getSettings'),

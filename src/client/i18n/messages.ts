@@ -730,6 +730,71 @@ export const en = {
     'Grouped by the hour a run started; multiple runs in the selected range are combined.',
   '当前按时间筛选展示全部缺陷；日志与每轮验收分支请到运行历史查看。':
     'Showing all defects in the selected time range; open Run history for logs and per-run acceptance branches.',
+  // Self-check prompts: global → project → bug
+  自检提示词: 'Self-check prompt',
+  只作用于这个项目: 'Applies only to this project',
+  默认加载全局当前值: 'Defaults to the current global prompt',
+  '默认：项目自检 · 当前生效': 'Default: project self-check · currently effective',
+  '默认：上一次的 Bug 自检提示词': 'Default: the last saved bug self-check prompt',
+  '预填上一次保存的 Bug 自检提示词': 'Prefilled from the last saved bug self-check prompt',
+  项目自检提示词: 'Project self-check prompt',
+  'Bug 自检提示词': 'Bug self-check prompt',
+  '自检提示词不能为空。': 'The self-check prompt cannot be empty.',
+  '{lines} 行 · {chars} 字符': '{lines} lines · {chars} characters',
+  项目自定义: 'Project override',
+  继承全局: 'Inherits global',
+  已中断: 'Interrupted',
+  '保存在项目根 .doctor/self-check.md · 不自动加入 .gitignore 或提交；是否纳入 Git 由你决定。':
+    'Saved at .doctor/self-check.md in the project root · Not added to .gitignore or committed automatically; whether to track it is up to you.',
+  恢复继承全局: 'Restore global inheritance',
+  '删除覆盖，之后跟随全局。': 'Removes the override and follows the global prompt again.',
+  '未改动则继续继承全局；修改并保存后才会形成项目自检。':
+    'Leave it unchanged to keep inheriting; save changes to create a project prompt.',
+  保存修改: 'Save changes',
+  保存为项目自检: 'Save as project prompt',
+  开始返工: 'Start rework',
+  开始诊治: 'Start fix',
+  '继续修复 · 中断后': 'Continue fix · after interruption',
+  '继续前确认；只影响这个 bug 的后续修复。': 'Confirm before continuing; applies only to this bug.',
+  '这次会接着中断前的进度继续。默认沿用上一次保存的这个 bug 自检提示词，可以改完再继续。':
+    'This resumes from where the interrupted fix stopped. It defaults to the last saved prompt for this bug; edit it before continuing if needed.',
+  '上次已中断 · worktree 与已有提交保留': 'Interrupted earlier · worktree and existing commits are kept',
+  默认来源: 'Default source',
+  '上一次保存的 Bug 自检快照': 'Last saved bug self-check snapshot',
+  改用项目当前值: 'Use current project prompt',
+  本轮验收反馈: 'Current review feedback',
+  '项目和全局在中断期间改过，也不改变这里默认加载的快照。点「继续修复」才会用当前文本替换它。':
+    'Changes to the project or global prompt while interrupted do not replace the snapshot loaded here. Press Continue fix to replace it with the text above.',
+  '开始后更新 bug 快照，不改项目自检；下次返工或续修默认沿用这一次的值。':
+    'Starting rework updates the bug snapshot without changing the project prompt; the next rework or continue uses this value by default.',
+  '仅用于这个 bug 的本次修复；后续返工或中断续修会默认沿用此快照，不改项目自检。':
+    "Used only for this bug's current fix; later rework or continuation reuses this snapshot by default. Project self-check is unchanged.",
+  '给独立自检子代理的评审清单。这里是全局默认值。':
+    'Review checklist for the independent self-check subagent. This is the global default.',
+  全局配置: 'Global configuration',
+  全局默认: 'Global default',
+  '没有项目覆盖时，下一次启动的诊治会取这里的内容。':
+    'Without a project override, the next fix reads its prompt from here.',
+  全局自检提示词: 'Global self-check prompt',
+  '当前：已自定义 · 保存后读取新值': 'Current: customized · new text is read after saving',
+  '当前：内置默认 · 保存后读取新值': 'Current: built-in default · new text is read after saving',
+  '保存后，下一次启动的诊治使用新内容': 'After saving, the next fix uses the new text',
+  有未保存修改: 'Unsaved changes',
+  '已自定义的项目不受影响；已启动的 bug 用启动时快照。':
+    'Customized projects are unaffected; in-flight bugs keep their startup snapshots.',
+  恢复内置默认: 'Restore built-in default',
+  保存全局自检: 'Save global prompt',
+  '写入全局配置，不进入项目仓库。项目自检去项目卡片「自检提示词 · 设置」；项目一旦保存自己的版本，就会覆盖这里的全局值。':
+    'Stored in global configuration, never in a project repository. Set a project prompt from its card under Self-check prompt; a saved project version overrides this global value.',
+  项目自检提示词已保存: 'Project self-check prompt saved',
+  '只适用于 {project}。': 'Applies only to {project}.',
+  项目自检提示词保存失败: 'Could not save project self-check prompt',
+  已恢复继承全局: 'Global inheritance restored',
+  '已删除 {project} 的项目自检提示词。': 'Removed the project self-check prompt for {project}.',
+  恢复继承全局失败: 'Could not restore global inheritance',
+  已恢复内置默认: 'Built-in default restored',
+  全局自检提示词已保存: 'Global self-check prompt saved',
+  '设置 {project} 的自检提示词': 'Set the self-check prompt for {project}',
 } as const;
 
 export type MessageKey = keyof typeof en;

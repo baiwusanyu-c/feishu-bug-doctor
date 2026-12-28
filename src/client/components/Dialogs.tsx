@@ -16,6 +16,7 @@ import { useApp } from '../state/AppContext';
 import { useI18n } from '../i18n';
 import type { MessageKey } from '../i18n/messages';
 import type { PickDirectory } from '../directory-picker';
+import { SelfCheckPromptDialog } from './SelfCheckPromptDialog';
 import type { DoctorLogResult, RemoteRequirement, Trigger, TriggerInput, TriggerMode, TriggerPreset } from '../types';
 import { describeTrigger } from '../lib/format';
 
@@ -793,6 +794,8 @@ export function DialogHost({ pickDirectory }: { pickDirectory?: PickDirectory })
       return <LogDialog projectId={dialog.projectId} relPath={dialog.relPath} title={dialog.title} />;
     case 'info':
       return <InfoDialog title={dialog.title} message={dialog.message} />;
+    case 'self-check':
+      return <SelfCheckPromptDialog key={JSON.stringify(dialog.target)} target={dialog.target} />;
     default:
       return null;
   }

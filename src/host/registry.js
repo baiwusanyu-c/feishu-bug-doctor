@@ -12,6 +12,7 @@ import { readJsonSafe, writeJsonAtomic } from './util/jsonfile.js';
 import { createSerialQueue } from './util/lock.js';
 import { CREDENTIAL_KINDS, defaultCredentialMeta } from './credentials.js';
 import { DEFAULT_CONFIG, isValidDoctorLogDir } from './config.js';
+import { normalizeSelfCheckPrompt } from './self-check.js';
 
 export const REGISTRY_SCHEMA_VERSION = 1;
 
@@ -38,6 +39,7 @@ export function createEmptyState({ config = DEFAULT_CONFIG, now = new Date() } =
       selfCheckMaxRounds: config.selfCheckMaxRounds ?? DEFAULT_CONFIG.selfCheckMaxRounds,
       doctorLogDir: config.doctorLogDir ?? DEFAULT_CONFIG.doctorLogDir,
       requireRequirementId: config.requireRequirementId !== false,
+      selfCheckPrompt: null,
       notifyCard: true,
       savedAt: null,
     },
@@ -76,6 +78,7 @@ export function normalizeState(raw, { config = DEFAULT_CONFIG, now = new Date() 
       ? settings.doctorLogDir
       : (config.doctorLogDir ?? base.settings.doctorLogDir),
     requireRequirementId: settings.requireRequirementId !== false,
+    selfCheckPrompt: normalizeSelfCheckPrompt(settings.selfCheckPrompt) || null,
     notifyCard: settings.notifyCard !== false,
     savedAt: typeof settings.savedAt === 'string' ? settings.savedAt : null,
   };

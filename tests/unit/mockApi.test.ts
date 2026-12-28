@@ -2,8 +2,11 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { MockBugDoctorApi } from '../../src/client/lib/mockApi';
 import {
   createDemoSnapshot,
+  DEMO_BUG_SELF_CHECK_PROMPT,
   DEMO_BUG_KEY,
+  DEMO_BUILTIN_SELF_CHECK_PROMPT,
   DEMO_PROJECT_ID,
+  DEMO_PROJECT_SELF_CHECK_PROMPT,
   DEMO_REQ_ID,
   DEMO_RUN_KEY,
 } from '../../src/client/lib/fixtures';
@@ -211,6 +214,62 @@ describe('MockBugDoctorApi (the stateful contract used by Storybook/Playwright)'
     const next = await api.setSettings({ concurrency: 8, selfCheckMaxRounds: 4, doctorLogDir: '.bug-log' });
     expect(next).toMatchObject({ concurrency: 8, selfCheckMaxRounds: 4, doctorLogDir: '.bug-log' });
     expect((await api.getSettings()).concurrency).toBe(8);
+  });
+
+  it('mock self-check prompts follow the same inheritance and snapshot rules as the host', async () => {
+    const initial = api.getCurrentSnapshot();
+    expect(initial.settings).toMatchObject({
+      globalSelfCheckPrompt: DEMO_BUILTIN_SELF_CHECK_PROMPT,
+      globalSelfCheckPromptIsCustom: false,
+    });
+    expect(initial.projects.find((p) => p.id === DEMO_PROJECT_ID)).toMatchObject({
+      selfCheckPrompt: DEMO_PROJECT_SELF_CHECK_PROMPT,
+      selfCheckPromptIsCustom: true,
+    });
+    expect(initial.projects.find((p) => p.id === 'proj-data')).toMatchObject({
+      selfCheckPrompt: DEMO_BUILTIN_SELF_CHECK_PROMPT,
+      selfCheckPromptIsCustom: false,
+    });
+
+    await api.setSettings({ globalSelfCheckPrompt: '全局新清单' });
+    let snap = api.getCurrentSnapshot();
+    expect(snap.projects.find((p) => p.id === 'proj-data')?.selfCheckPrompt).toBe('全局新清单');
+    expect(snap.projects.find((p) => p.id === DEMO_PROJECT_ID)?.selfCheckPrompt).toBe(DEMO_PROJECT_SELF_CHECK_PROMPT);
+
+    const custom = await api.updateProjectConfig('proj-data', { selfCheckPrompt: '项目新清单' });
+    expect(custom).toMatchObject({ selfCheckPrompt: '项目新清单', selfCheckPromptIsCustom: true });
+    const inherited = await api.updateProjectConfig('proj-data', { selfCheckPrompt: null });
+    expect(inherited).toMatchObject({ selfCheckPrompt: '全局新清单', selfCheckPromptIsCustom: false });
+    await expect(api.updateProjectConfig('proj-data', { selfCheckPrompt: '   ' })).rejects.toMatchObject({
+      code: 'invalid_settings',
+    });
+
+    await api.startManualFix('proj-panda:7897944705', undefined, '手动新清单');
+    let bug = await api.getBug('proj-panda:7897944705');
+    expect(bug.selfCheckPrompt).toBe('手动新清单');
+
+    await api.reject('proj-panda:7897944788', '再改一版');
+    bug = await api.getBug('proj-panda:7897944788');
+    expect(bug.selfCheckPrompt).toBe(DEMO_BUG_SELF_CHECK_PROMPT);
+
+    const interruptedBug = 'proj-panda:7897944812';
+    await api.startManualFix(interruptedBug, undefined, '中断快照');
+    await api.abortFix(interruptedBug);
+    await api.setSettings({ globalSelfCheckPrompt: '项目之外的全局新值' });
+    await api.updateProjectConfig(DEMO_PROJECT_ID, { selfCheckPrompt: '项目后来改的值' });
+    bug = await api.addSupplement(interruptedBug, '继续');
+    expect(bug.selfCheckPrompt).toBe('中断快照');
+    snap = api.getCurrentSnapshot();
+    expect(snap.runs.length).toBeGreaterThan(initial.runs.length);
+  });
+
+  it('mock not_completed retry reuses the last bug snapshot instead of the project prompt', async () => {
+    const snapshot = createDemoSnapshot();
+    snapshot.bugs.find((bug) => bug.bugId === '7897944901')!.selfCheckPrompt = '旧无法修复快照';
+    snapshot.projects.find((project) => project.id === DEMO_PROJECT_ID)!.selfCheckPrompt = '项目后来改的清单';
+    const local = new MockBugDoctorApi(snapshot);
+    const bug = await local.addSupplement('proj-panda:7897944901', '补充真机复现步骤');
+    expect(bug.selfCheckPrompt).toBe('旧无法修复快照');
   });
 
   it('serves structured doctor logs from the same snapshot', async () => {

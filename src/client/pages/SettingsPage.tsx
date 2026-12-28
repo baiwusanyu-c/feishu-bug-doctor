@@ -7,6 +7,7 @@ import {
   Code2,
   Download,
   ExternalLink,
+  FileCheck2,
   KeyRound,
   LoaderCircle,
   LockKeyhole,
@@ -21,6 +22,7 @@ import { Chip } from '../components/Chip';
 import { AppInput } from '../components/AppInput';
 import { PageHeader } from '../components/PageHeader';
 import { Switch } from '../components/liquid-glass/controls/Switch';
+import { SelfCheckPromptSettings } from '../components/SelfCheckPromptSettings';
 import { useApp } from '../state/AppContext';
 import { useI18n, type Translate } from '../i18n';
 import type { MessageKey } from '../i18n/messages';
@@ -38,6 +40,12 @@ const SECTION_META: Array<{ key: SettingsSection; label: MessageKey; icon: React
     label: '诊治默认值',
     icon: <SlidersHorizontal size={15} aria-hidden />,
     id: 'fbd-settings-defaults',
+  },
+  {
+    key: 'self-check',
+    label: '自检提示词',
+    icon: <FileCheck2 size={15} aria-hidden />,
+    id: 'fbd-settings-self-check',
   },
 ];
 
@@ -811,6 +819,8 @@ export function SettingsPage() {
               </span>
             </div>
           </section>
+
+          <SelfCheckPromptSettings />
         </div>
       </div>
     </>

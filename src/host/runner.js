@@ -21,6 +21,7 @@ import { makePhase } from './util/phase.js';
 import { formatLocalDate } from './util/rrule-lite.js';
 import { retryAsync } from './util/lock.js';
 import { normalizeReasonCode, labelForReasonCode } from './decide.js';
+import { normalizeSelfCheckPrompt, resolveProjectSelfCheckPrompt } from './self-check.js';
 
 function abortError() {
   const error = new Error('The operation was aborted');
@@ -411,6 +412,7 @@ export class Runner {
     let plan = [];
     let planMeta = new Map();
     await this.registry.mutate((state) => {
+      const autoSelfCheckPrompt = resolveProjectSelfCheckPrompt(state, project).prompt;
       // A trigger always pulls the latest defect list, but must not restart a bug that is still
       // being worked on by an in-flight run. Recompute busy bugs inside the serialized mutation:
       // two occurrences landing in the same tick must not both claim the same bug.
@@ -521,6 +523,9 @@ export class Runner {
         bug.startedAt = nowIso;
         bug.elapsedLabel = '排队中';
         bug.statusDetail = `排队中 · 矩阵 #${decision.rule}`;
+        // A scheduled run is unattended: every bug it starts gets the project's current prompt,
+        // never a stale bug-level override from an earlier round.
+        bug.selfCheckPrompt = autoSelfCheckPrompt;
         const prevLogRework = Number(entry.log?.rework_count ?? 0);
         bug.reworkCount = Math.max(Number(bug.reworkCount ?? 0), prevLogRework);
         if (decision.rule === 6) {
@@ -955,7 +960,14 @@ export class Runner {
    * Start a single-bug run (manual fix / reject rework / supplement retry). The caller has
    * already checked eligibility and idempotency. Returns the new run + queued bug snapshot.
    */
-  async startSingleRun({ bugKey, trigger = 'manual', mode = 'first-fix', feedback = null, note = null } = {}) {
+  async startSingleRun({
+    bugKey,
+    trigger = 'manual',
+    mode = 'first-fix',
+    feedback = null,
+    note = null,
+    selfCheckPrompt = undefined,
+  } = {}) {
     const state = this.registry.state;
     const found = findBugInState(state, bugKey);
     if (!found) throw new BugDoctorError('not_found', `缺陷 ${bugKey} 不存在`);
@@ -964,6 +976,8 @@ export class Runner {
     if (!req) throw new BugDoctorError('not_found', '需求不存在');
     const project = state.projects.find((p) => p.id === req.projectId);
     if (!project) throw new BugDoctorError('not_found', '项目不存在');
+    const selectedSelfCheckPrompt =
+      normalizeSelfCheckPrompt(selfCheckPrompt) || resolveProjectSelfCheckPrompt(state, project).prompt;
     const at = this._now();
     const date = formatLocalDate(at, this._tz());
     const prefix = `${req.workItemId}@${date}#manual-`;
@@ -1006,6 +1020,7 @@ export class Runner {
       live.startedAt = nowIso;
       live.elapsedLabel = '排队中';
       live.statusDetail = '排队中 · 即将准备 worktree 与修复会话';
+      live.selfCheckPrompt = selectedSelfCheckPrompt;
       if (mode === 'rework' || trigger === 'rework') {
         if (feedback) live.acceptanceFeedback = feedback;
         if (note) live.supplementNote = note;
@@ -1192,6 +1207,9 @@ export class Runner {
       // 3) prompt + fix session
       const mode = item.mode === 'rework' ? 'rework' : 'first-fix';
       const liveBeforePrompt = this._findBug(bugKey)?.bug;
+      const selectedSelfCheckPrompt =
+        normalizeSelfCheckPrompt(liveBeforePrompt?.selfCheckPrompt) ||
+        resolveProjectSelfCheckPrompt(this.registry.state, project).prompt;
       const prompt = buildFixPrompt({
         mode,
         bug: liveBeforePrompt,
@@ -1201,6 +1219,7 @@ export class Runner {
         worktree: wt.worktree,
         branch: wt.branch,
         selfCheckMaxRounds: Number(this._settings().selfCheckMaxRounds ?? this.config.selfCheckMaxRounds ?? 3),
+        selfCheckPrompt: selectedSelfCheckPrompt,
         feedback: item.feedback ?? null,
         note: item.note ?? null,
         attachments,
@@ -1209,6 +1228,7 @@ export class Runner {
       });
       await this._patchBug(bugKey, (b) => {
         b.status = 'fixing';
+        if (!normalizeSelfCheckPrompt(b.selfCheckPrompt)) b.selfCheckPrompt = selectedSelfCheckPrompt;
         b.phases = [
           ...(b.phases ?? []),
           makePhase({

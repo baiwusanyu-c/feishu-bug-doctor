@@ -161,7 +161,7 @@ describe('返工提示词：继续修复约束', () => {
   it('Trellis 与独立自检流程延续同一套约束', () => {
     expect(rework).toContain('有 `.trellis/` 则读 `AGENTS.md`/`.trellis/spec/**`');
     expect(rework).toContain('延续/新建任务 + PRD 并归档');
-    expect(rework).toContain('派独立子代理按七项清单只评不改');
+    expect(rework).toContain('派独立子代理按自检清单只评不改');
     expect(rework).toContain('最多 3 轮');
     expect(rework).toContain('通过前不提交');
     expect(rework).toContain('doctor_report');
@@ -207,8 +207,18 @@ describe('自检清单：七项覆盖、只评不改与输出要求', () => {
   it('由首次修复与返工提示词共同注入，且任务要求独立子代理', () => {
     expect(firstFixPrompt).toContain(checklist);
     expect(reworkPrompt).toContain(checklist);
-    expect(firstFixPrompt).toContain('派独立子代理（只评不改）');
-    expect(reworkPrompt).toContain('派独立子代理按七项清单只评不改');
+    expect(firstFixPrompt).toContain('派独立子代理（只评不改）按下方自检清单评审本次 diff');
+    expect(reworkPrompt).toContain('派独立子代理按自检清单只评不改');
+  });
+
+  it('injects the resolved self-check prompt instead of the built-in checklist when provided', () => {
+    const custom = '# 本次自检\n\n只核对表格分页和 1024 宽度。';
+    const first = buildFixPrompt({ ...baseInput, selfCheckPrompt: custom });
+    const rework = buildFixPrompt({ ...baseInput, mode: 'rework', feedback: '仍需调整', selfCheckPrompt: custom });
+    expect(first).toContain(custom);
+    expect(rework).toContain(custom);
+    expect(first).not.toContain(checklist);
+    expect(rework).not.toContain(checklist);
   });
 });
 

@@ -10,6 +10,7 @@ import {
   type RunSummary,
   type SaveCredentialInput,
   type SettingsPatch,
+  type SettingsView,
   type Snapshot,
   type Trigger,
   type TriggerInput,
@@ -68,11 +69,11 @@ export interface AppActions {
   setSettingsSection(section: SettingsSection): void;
 
   refreshPending(reqId: string, force?: boolean): Promise<void>;
-  startManualFix(bugKey: string, note?: string): Promise<boolean>;
+  startManualFix(bugKey: string, note?: string, selfCheckPrompt?: string): Promise<boolean>;
   acceptBug(bugKey: string): Promise<boolean>;
   retryTransition(bugKey: string): Promise<boolean>;
-  rejectBug(bugKey: string, feedback: string): Promise<boolean>;
-  addSupplement(bugKey: string, note: string): Promise<boolean>;
+  rejectBug(bugKey: string, feedback: string, selfCheckPrompt?: string): Promise<boolean>;
+  addSupplement(bugKey: string, note: string, selfCheckPrompt?: string): Promise<boolean>;
   setIgnore(bugKey: string, on: boolean): Promise<boolean>;
   updateRequirementBranch(id: string, branch: string): Promise<boolean>;
   toggleTrigger(id: string, on: boolean): Promise<boolean>;
@@ -100,6 +101,13 @@ export interface AppActions {
   openAddProject(prefill?: string): void;
   openLog(projectId: string, relPath: string, title: string): void;
   openInfo(title: string, message: string): void;
+  openProjectSelfCheck(projectId: string): void;
+  requestManualFix(bugKey: string): void;
+  requestRework(bugKey: string, feedback: string): Promise<boolean>;
+  requestContinueFix(bugKey: string, note: string): Promise<boolean>;
+  submitSelfCheckDialog(prompt: string): Promise<boolean>;
+  restoreProjectSelfCheck(projectId: string): Promise<boolean>;
+  saveGlobalSelfCheckPrompt(prompt: string | null): Promise<SettingsView | null>;
 
   saveCredential(
     kind: SaveCredentialInput['kind'],
@@ -417,12 +425,12 @@ export function useAppController(api: BugDoctorApi, options: UseAppControllerOpt
         return promise;
       },
 
-      startManualFix: async (bugKey, note) => {
+      startManualFix: async (bugKey, note, selfCheckPrompt) => {
         let ok = false;
         await runBusy(`fix:${bugKey}`, async () => {
           try {
             const before = findBugInState(stateRef.current.snapshot, bugKey);
-            const result = await api.startManualFix(bugKey, note);
+            const result = await api.startManualFix(bugKey, note, selfCheckPrompt);
             ok = true;
             if (before && result.runKey) {
               dispatch({
@@ -478,11 +486,11 @@ export function useAppController(api: BugDoctorApi, options: UseAppControllerOpt
         return ok;
       },
 
-      rejectBug: async (bugKey, feedback) => {
+      rejectBug: async (bugKey, feedback, selfCheckPrompt) => {
         let ok = false;
         await runBusy(`reject:${bugKey}`, async () => {
           try {
-            const bug = await api.reject(bugKey, feedback);
+            const bug = await api.reject(bugKey, feedback, selfCheckPrompt);
             ok = true;
             if (bug.runKey) {
               dispatch({
@@ -503,11 +511,11 @@ export function useAppController(api: BugDoctorApi, options: UseAppControllerOpt
         return ok;
       },
 
-      addSupplement: async (bugKey, note) => {
+      addSupplement: async (bugKey, note, selfCheckPrompt) => {
         let ok = false;
         await runBusy(`supplement:${bugKey}`, async () => {
           try {
-            const bug = await api.addSupplement(bugKey, note);
+            const bug = await api.addSupplement(bugKey, note, selfCheckPrompt);
             ok = true;
             if (bug.runKey) {
               dispatch({
@@ -811,6 +819,89 @@ export function useAppController(api: BugDoctorApi, options: UseAppControllerOpt
       },
       openInfo: (title, message) => {
         dispatch({ type: 'open-dialog', dialog: { kind: 'info', title, message } });
+      },
+      openProjectSelfCheck: (projectId) => {
+        dispatch({ type: 'open-dialog', dialog: { kind: 'self-check', target: { kind: 'project', projectId } } });
+      },
+      requestManualFix: (bugKey) => {
+        dispatch({ type: 'open-dialog', dialog: { kind: 'self-check', target: { kind: 'manual', bugKey } } });
+      },
+      requestRework: async (bugKey, feedback) => {
+        dispatch({
+          type: 'open-dialog',
+          dialog: { kind: 'self-check', target: { kind: 'rework', bugKey, feedback } },
+        });
+        return true;
+      },
+      requestContinueFix: async (bugKey, note) => {
+        dispatch({
+          type: 'open-dialog',
+          dialog: { kind: 'self-check', target: { kind: 'continue', bugKey, note } },
+        });
+        return true;
+      },
+      submitSelfCheckDialog: async (prompt) => {
+        const dialog = stateRef.current.dialog;
+        if (!dialog || dialog.kind !== 'self-check') return false;
+        const target = dialog.target;
+        const normalized = prompt.trim();
+        if (!normalized) {
+          toast.error(t('自检提示词不能为空。'));
+          return false;
+        }
+        let ok = false;
+        if (target.kind === 'project') {
+          await runBusy(`self-check:project:${target.projectId}`, async () => {
+            try {
+              const project = await api.updateProjectConfig(target.projectId, { selfCheckPrompt: normalized });
+              ok = true;
+              toast.success(t('项目自检提示词已保存'), {
+                description: t('只适用于 {project}。', { project: project.title }),
+              });
+            } catch (error) {
+              presentError(error, t('项目自检提示词保存失败'));
+            }
+          });
+        } else {
+          const actionsNow = actionsRef.current;
+          if (!actionsNow) return false;
+          if (target.kind === 'manual') {
+            ok = await actionsNow.startManualFix(target.bugKey, target.note ?? undefined, normalized);
+          } else if (target.kind === 'rework') {
+            ok = await actionsNow.rejectBug(target.bugKey, target.feedback, normalized);
+          } else {
+            ok = await actionsNow.addSupplement(target.bugKey, target.note, normalized);
+          }
+        }
+        if (ok) dispatch({ type: 'close-dialog' });
+        return ok;
+      },
+      restoreProjectSelfCheck: async (projectId) => {
+        let ok = false;
+        await runBusy(`self-check:restore:${projectId}`, async () => {
+          try {
+            const project = await api.updateProjectConfig(projectId, { selfCheckPrompt: null });
+            ok = true;
+            toast.success(t('已恢复继承全局'), {
+              description: t('已删除 {project} 的项目自检提示词。', { project: project.title }),
+            });
+          } catch (error) {
+            presentError(error, t('恢复继承全局失败'));
+          }
+        });
+        return ok;
+      },
+      saveGlobalSelfCheckPrompt: async (prompt) => {
+        let saved: SettingsView | null = null;
+        await runBusy('settings', async () => {
+          try {
+            saved = await api.setSettings({ globalSelfCheckPrompt: prompt });
+            toast.success(prompt === null ? t('已恢复内置默认') : t('全局自检提示词已保存'));
+          } catch (error) {
+            presentError(error, t('设置保存失败'));
+          }
+        });
+        return saved;
       },
 
       saveCredential: async (kind, value, mode, filePath) => {
