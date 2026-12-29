@@ -14,7 +14,7 @@ Bug 医生既是一个 npm 包，也是一个 DeepSeek Harness（DSH）bundle。
 | 浏览器端        | `dsh.client` + `exports["./client"]` → `dist/client.js`         | `scripts/build-client.mjs` 用 Vite 打包，并按 `package.json` 的包名注册模块。                           |
 | Host 端         | `index.js` + `src/host/**`                                      | 纯 ESM；`src/host/prompts/*.md` 是运行时文件，所以 `files` 必须包含整个 `src/host`。                    |
 | 展示元数据      | `locale/en.json`、`locale/zh.json`、`icon.svg`、`README.md`     | 插件管理器会读取；npm 会自动把 README 打进 tarball。                                                    |
-| DSH 兼容性      | `engines.dsh` = `^0.3.0-rc.4`                                   | DSH 在安装与启动时校验。覆盖 0.3.0 预发布与 0.3.x 正式版；未来 0.3.x 的新预发布需要补一条 `             |     | ` 范围。 |
+| DSH 兼容性      | `engines.dsh` = `^0.4.0-rc.1`                                   | DSH 在安装与启动时校验。覆盖 0.4.0 预发布与 0.4.x 正式版；未来 0.4.x 的新预发布需要补一条 `             |     | ` 范围。 |
 | dsh-market 收录 | `.github/dsh-market/entry.yml`、`screenshots.json`、`assets/**` | awesome-dsh-plugin 每个插件只收一个 YAML 条目；dsh-market 只能安装目录里已收录的插件。                  |
 | npm ↔ 仓库映射  | `repository`、`homepage`、`bugs`、`publishConfig`               | 只有 `repository` 指回本仓库，awesome-dsh-plugin 才会把 npm 包与仓库关联起来。                          |
 
@@ -81,7 +81,7 @@ preflight（tag == version）──┼─> pack（构建、npm pack、校验）�
 | `preflight`          | `scripts/release-verify.mjs --tag … --require-main`：tag 必须等于 `package.json` 版本，且 tag 提交是 `origin/main` 的祖先；输出 `version`、`tag`、`prerelease`、`npm_tag`。               |
 | `pack`               | `pnpm run pack:verify` 构建 `dist/client.js`、执行 `npm pack`、校验文件清单与 bundle id，上传 `dist/*.tgz` + `dist/*.sha256` 产物。                                                       |
 | `publish-npm`        | `pnpm publish --no-git-checks --access public --provenance --tag latest`；该版本已存在时跳过；随后等待 `npm view` 能解析到它。                                                            |
-| `verify-dsh-install` | 安装 `@deepseek-ai/dsh@0.3.0-rc.4`，用临时 `DSH_HOME` 执行 `dsh plugin --profile release-smoke add feishu-bug-doctor@<version>`，并检查 `--dump-config` 中出现组合后的层。                |
+| `verify-dsh-install` | 安装 `@deepseek-ai/dsh@0.4.0-rc.1`，用临时 `DSH_HOME` 执行 `dsh plugin --profile release-smoke add feishu-bug-doctor@<version>`，并检查 `--dump-config` 中出现组合后的层。                |
 | `release-notes`      | `scripts/changelog.mjs` 根据上一个 tag 到当前 tag 的 Conventional Commits 生成章节，更新 `main` 上的 `CHANGELOG.md`（被保护则开 PR），并创建/更新 GitHub Release（正文 + tgz + sha256）。 |
 | `dsh-market`         | 尚未收录且配置了 `DSH_MARKET_TOKEN` 时，`scripts/dsh-market.mjs` fork 目录仓库、在分支上新增 `data/plugins/baiwusanyu-c__feishu-bug-doctor.yml` 并开/复用 PR；否则打印提示。              |
 

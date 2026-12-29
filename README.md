@@ -44,7 +44,7 @@ Open the project's **Run history** to inspect a run. On **Bug board**, open **Aw
 
 ## Requirements
 
-- DeepSeek Harness `0.3.0-rc.4` or a later `0.3.x`.
+- DeepSeek Harness `0.4.0-rc.1` or a later `0.4.x`.
 - Node.js `>=22.19.0`, pnpm `11.5.1`, Git, and Python on `PATH` (Trellis uses it).
 - A Trellis-initialized Git project with the `trellis-start` skill view. Trellis CLI `0.6.17` is expected; other versions only produce a warning.
 - A Feishu Project MCP token for `https://project.feishu.cn/mcp_server/v1`.

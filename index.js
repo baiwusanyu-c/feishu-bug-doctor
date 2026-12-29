@@ -16,11 +16,11 @@ import { registerDoctorTools } from './src/host/tools.js';
 import { DEFAULT_CONFIG } from './src/host/config.js';
 
 export const name = 'feishu-bug-doctor';
-export const inject = ['connection', 'credentials', 'timer'];
+export const inject = ['connection', 'credentials', 'std:timer'];
 
 /**
  * Cordis entry point.
- * @param {object} ctx  Cordis context (connection, credentials, timer, optional tools/sessionController)
+ * @param {object} ctx  Cordis context (connection, credentials, std:timer, optional tools/sessionController)
  * @param {object} [config] patch config (merged with defaults)
  */
 export function apply(ctx, config = {}) {
@@ -69,9 +69,11 @@ export function apply(ctx, config = {}) {
   );
 
   // Scheduler tick every 60s; the disposer clears the interval.
-  if (ctx.timer && typeof ctx.timer.interval === 'function') {
+  // DSH 0.4 moved the timer service from `timer` to `std:timer` (ctx.get is the supported accessor).
+  const timer = ctx.get?.('std:timer') ?? ctx.std?.timer;
+  if (timer && typeof timer.interval === 'function') {
     ctx.effect(() => {
-      const stop = ctx.timer.interval(() => {
+      const stop = timer.interval(() => {
         void service.tick().catch((error) => {
           try {
             service.logger?.warn?.('[feishu-bug-doctor] scheduler tick failed', error?.message ?? error);

@@ -61,6 +61,13 @@ jobs:
     name: E2E tests
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    # Release calls this workflow for a tag on the same commit that just pushed main,
+    # so both runs would otherwise drive Playwright at once. Let them queue instead:
+    # software-rendered liquid glass is CPU-heavy on runners, and parallel e2e runs
+    # previously exhausted Playwright's action/expect timeouts.
+    concurrency:
+      group: feishu-bug-doctor-e2e
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -77,6 +84,7 @@ jobs:
         run: pnpm run test:e2e
         env:
           CI: true
+          PW_CHANNEL: chromium
       - name: Upload Playwright report on failure
         if: failure()
         uses: actions/upload-artifact@v7

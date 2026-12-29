@@ -1,7 +1,7 @@
 /**
  * Optional DSH tool registration (`doctor_report`, `doctor_status`).
  *
- * `ctx.tools.register` exists on DSH 0.3.0-rc.4 (verified via cordis_inspect). Registration is
+ * `ctx.tools.register` exists on DSH 0.4.0-rc.1 (verified via cordis_inspect). Registration is
  * best-effort: the plugin stays fully functional without it (the prompt falls back to putting
  * the report in the final text and the runner always cross-checks git).
  */

@@ -141,7 +141,7 @@ jobs:
         with:
           node-version: 24
       - name: Install the DSH CLI
-        run: npm install --global @deepseek-ai/dsh@0.3.0-rc.4
+        run: npm install --global @deepseek-ai/dsh@0.4.0-rc.1
       - name: Install feishu-bug-doctor from npm into a throwaway profile
         env:
           VERSION: ${{ needs.preflight.outputs.version }}

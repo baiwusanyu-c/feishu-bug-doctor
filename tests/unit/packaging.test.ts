@@ -47,7 +47,7 @@ describe('packaging identity', () => {
     expect(pkg.exports['./client']).toBe('./dist/client.js');
     expect(pkg.exports['./icon']).toBe('./icon.svg');
     expect(pkg.exports['./locale/*.json']).toBe('./locale/*.json');
-    expect(pkg.engines?.dsh).toBe('^0.3.0-rc.4');
+    expect(pkg.engines?.dsh).toBe('^0.4.0-rc.1');
   });
 
   it('ships every runtime file through files[] and drops directories that do not exist', () => {

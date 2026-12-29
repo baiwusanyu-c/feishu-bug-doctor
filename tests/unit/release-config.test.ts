@@ -98,7 +98,7 @@ describe('GitHub release workflow', () => {
     const dsh = releaseWorkflow.jobs['verify-dsh-install'];
     expect(dsh.needs).toEqual(expect.arrayContaining(['preflight', 'publish-npm']));
     const dshText = runText(dsh);
-    expect(dshText).toContain('npm install --global @deepseek-ai/dsh@0.3.0-rc.4');
+    expect(dshText).toContain('npm install --global @deepseek-ai/dsh@0.4.0-rc.1');
     expect(dshText).toContain('dsh plugin --profile release-smoke add "feishu-bug-doctor@${VERSION}"');
     expect(dshText).toContain('dsh --profile release-smoke --dump-config');
 

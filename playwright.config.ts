@@ -18,8 +18,14 @@ export default defineConfig({
     video: 'off',
     locale: 'zh-CN',
     colorScheme: 'light',
-    // Local Windows runs use the installed Chrome; CI can set PW_CHANNEL=chromium after
-    // `pnpm exec playwright install chromium`. Channel is omitted on POSIX by default.
+    // The vendored liquid-glass runtime runs WebGL snapshots and spring loops. E2E asserts
+    // settled UI states, so freeze motion by default to keep headless CI deterministic;
+    // use PW_MOTION=full locally to exercise the normal-motion path.
+    reducedMotion: process.env.PW_MOTION === 'full' ? 'no-preference' : 'reduce',
+    // Local Windows runs use the installed Chrome; the CI test workflow sets PW_CHANNEL=chromium
+    // after `pnpm exec playwright install chromium` (the full browser's new headless mode is
+    // substantially faster than the default headless shell for the WebGL glass runtime).
+    // Channel is omitted on POSIX unless PW_CHANNEL opts in.
     ...(process.env.PW_CHANNEL
       ? { channel: process.env.PW_CHANNEL }
       : process.platform === 'win32'

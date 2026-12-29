@@ -44,7 +44,7 @@ Bug 医生是 DeepSeek Harness 插件。把本地 Git 仓库和一个飞书项�
 
 ## 环境要求
 
-- DeepSeek Harness `0.3.0-rc.4` 或之后的 `0.3.x`。
+- DeepSeek Harness `0.4.0-rc.1` 或之后的 `0.4.x`。
 - Node.js `>=22.19.0`、pnpm `11.5.1`、Git，以及 `PATH` 中的 Python（Trellis 会用到）。
 - 初始化过 Trellis 的 Git 项目，带 `trellis-start` 技能视图。期望 Trellis CLI `0.6.17`，其他版本只警告。
 - 对应 `https://project.feishu.cn/mcp_server/v1` 的飞书项目 MCP Token。
