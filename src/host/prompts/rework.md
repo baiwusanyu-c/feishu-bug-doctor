@@ -16,7 +16,7 @@
 
 {{defectDetails}}
 
-{{attachments}}
+{{attachments}}{{feedbackAttachments}}
 
 ## 返工要求
 

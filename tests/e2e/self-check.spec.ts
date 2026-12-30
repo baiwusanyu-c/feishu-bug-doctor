@@ -139,7 +139,7 @@ test.describe('自检提示词 · 全局 → 项目 → Bug', () => {
     await textarea.fill(edited);
     await dialog.getByTestId('confirm-self-check').click();
     await expect(dialog).toHaveCount(0);
-    await expect(page.getByTestId('group-tab-fixing')).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByRole('radio', { name: /修复中/ })).toHaveAttribute('aria-checked', 'true');
     await expect(page.locator('[data-bug-key="proj-panda:7897944705"][data-group="fixing"]')).toBeVisible();
 
     await page.getByTestId('abort-7897944705').click();
@@ -152,7 +152,7 @@ test.describe('自检提示词 · 全局 → 项目 → Bug', () => {
     await expect(continueDialog.getByTestId('self-check-textarea')).toHaveValue(edited);
     await continueDialog.getByTestId('confirm-self-check').click();
     await expect(continueDialog).toHaveCount(0);
-    await expect(page.getByTestId('group-tab-fixing')).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByRole('radio', { name: /修复中/ })).toHaveAttribute('aria-checked', 'true');
   });
 
   test('rework prefills the last bug prompt; cancelling keeps feedback and confirming snapshots the edit', async ({
@@ -178,7 +178,7 @@ test.describe('自检提示词 · 全局 → 项目 → Bug', () => {
     await dialog.getByRole('button', { name: '取消' }).click();
     await expect(dialog).toHaveCount(0);
     await expect(page.getByTestId('bug-drawer')).toBeVisible();
-    await expect(page.getByTestId('accept-radio-rejected')).toBeChecked();
+    await expect(page.getByTestId('accept-form').getByRole('radio', { name: '验收不通过' })).toBeChecked();
     await expect(page.getByTestId('accept-feedback')).toHaveValue('第 2 页列头仍然错位；1024 宽度下右侧被截断。');
 
     await page.getByTestId('accept-submit').click();
@@ -189,7 +189,7 @@ test.describe('自检提示词 · 全局 → 项目 → Bug', () => {
     await reopened.getByTestId('self-check-textarea').fill(edited);
     await reopened.getByTestId('confirm-self-check').click();
     await expect(reopened).toHaveCount(0);
-    await expect(page.getByTestId('group-tab-fixing')).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByRole('radio', { name: /修复中/ })).toHaveAttribute('aria-checked', 'true');
 
     await page.getByTestId('abort-7897944646').click();
     await page.getByTestId('confirm-dialog-action').click();

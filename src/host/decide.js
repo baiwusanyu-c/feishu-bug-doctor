@@ -6,10 +6,11 @@
  *   2. Feishu status is not the configured "pending" status        -> skip
  *   3. latest log completed, acceptance still null (awaiting)      -> skip
  *   4. latest log acceptance = accepted (Feishu stuck on pending)  -> skip
- *   5. latest log acceptance = rejected (has feedback)             -> rework
- *   6. latest log not_completed and a supplement note exists       -> rework
+ *   5. latest log acceptance = rejected (feedback and/or attachments) -> rework
+ *   6. latest log not_completed and a supplement note/attachment exists -> rework
  *   7. no log, or not_completed without supplement                 -> first-fix
  */
+import { storedAttachmentMetadata } from './feedback-attachments.js';
 
 export const MATRIX_ACTIONS = Object.freeze({
   SKIP: 'skip',
@@ -117,29 +118,37 @@ export function decide({ feishuStatus, bug = {}, log = null, pendingStatus = '�
     };
   }
 
-  // Rule 5 — rejected with feedback => rework.
+  // Rule 5 — rejected with feedback and/or feedback attachments => rework.
   if (log && acceptance === 'rejected') {
     const feedback = String(
       fieldOf(log, 'acceptance_feedback', 'acceptanceFeedback') ?? bug?.acceptanceFeedback ?? '',
     ).trim();
+    const fromLog = storedAttachmentMetadata(fieldOf(log, 'acceptance_attachments', 'acceptanceAttachments'));
+    const fromBug = storedAttachmentMetadata(bug?.acceptanceAttachments);
+    const acceptanceAttachments = fromLog.length ? fromLog : fromBug;
     return {
       action: MATRIX_ACTIONS.REWORK,
       rule: 5,
       reason: '验收不通过 → 带验收反馈返工',
       feedback: feedback || null,
+      acceptanceAttachments,
       ...(ignoreExpired ? { ignoreExpired: true } : {}),
     };
   }
 
   const supplement = String(bug?.supplementNote ?? fieldOf(log, 'supplement_note', 'supplementNote') ?? '').trim();
+  const supplementFromLog = storedAttachmentMetadata(fieldOf(log, 'supplement_attachments', 'supplementAttachments'));
+  const supplementFromBug = storedAttachmentMetadata(bug?.supplementAttachments);
+  const supplementAttachments = supplementFromLog.length ? supplementFromLog : supplementFromBug;
 
-  // Rule 6 — not completed, but the user added a supplement note => rework.
-  if (log && logStatus === 'not_completed' && supplement) {
+  // Rule 6 — not completed, but the user added a supplement note and/or attachments => rework.
+  if (log && logStatus === 'not_completed' && (supplement || supplementAttachments.length)) {
     return {
       action: MATRIX_ACTIONS.REWORK,
       rule: 6,
       reason: '上一轮未完成，且用户补充了说明 → 返工',
-      note: supplement,
+      note: supplement || null,
+      supplementAttachments,
       ...(ignoreExpired ? { ignoreExpired: true } : {}),
     };
   }

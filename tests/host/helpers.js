@@ -291,6 +291,7 @@ export function makeFakeFixDriver(fakeGit) {
           reason: script.reason ?? 'scripted not_completed',
           evidence: script.evidence ?? null,
           report: null,
+          ...(script.delivery ? { delivery: script.delivery } : {}),
         };
       }
       if (script.commit !== false) {
@@ -310,6 +311,7 @@ export function makeFakeFixDriver(fakeGit) {
         reason: null,
         evidence: script.evidence ?? null,
         report: null,
+        ...(script.delivery ? { delivery: script.delivery } : {}),
       };
     },
     async cancel(input) {
@@ -365,6 +367,8 @@ export async function createTestHost({
   trellisResult = null,
   config = {},
   withFeishu = true,
+  ctx = null,
+  overrides = {},
 } = {}) {
   const base = await makeTempDir('fbd-host-');
   const dataDir = path.join(base, 'data-root');
@@ -407,6 +411,7 @@ export async function createTestHost({
       globalSecretsFile: path.join(base, 'no-such-global-secrets.json'),
       ...config,
     },
+    ctx,
     credentials: dshCredentials,
     logger: silentLogger,
     overrides: {
@@ -417,6 +422,7 @@ export async function createTestHost({
       review,
       notify,
       env: {},
+      ...overrides,
     },
   });
   await service.init();

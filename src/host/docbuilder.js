@@ -1,6 +1,8 @@
 /**
  * Convert a BugRecord into the persisted `.doctor-log` schema (snake_case, schemaVersion 1).
  */
+import { storedAttachmentMetadata } from './feedback-attachments.js';
+
 export function buildLogDoc({ bug, requirement, project, run = null, now = new Date(), statusOverride = null } = {}) {
   const iso = now instanceof Date ? now.toISOString() : new Date(now).toISOString();
   const computedStatus =
@@ -35,6 +37,7 @@ export function buildLogDoc({ bug, requirement, project, run = null, now = new D
     session_id: bug?.sessionId ?? null,
     acceptance_status: bug?.acceptanceStatus ?? null,
     acceptance_feedback: bug?.acceptanceFeedback ?? null,
+    acceptance_attachments: storedAttachmentMetadata(bug?.acceptanceAttachments),
     accepted_at: bug?.acceptedAt ?? null,
     rejected_at: bug?.rejectedAt ?? null,
     rework_count: bug?.reworkCount ?? 0,
@@ -56,6 +59,7 @@ export function buildLogDoc({ bug, requirement, project, run = null, now = new D
     reason: bug?.reason ?? null,
     evidence: bug?.evidence ?? null,
     supplement_note: bug?.supplementNote ?? null,
+    supplement_attachments: storedAttachmentMetadata(bug?.supplementAttachments),
     phases: bug?.phases ?? [],
     run_key: run?.runKey ?? bug?.runKey ?? null,
     trigger: run?.trigger ?? null,

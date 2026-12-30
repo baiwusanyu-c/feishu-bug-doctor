@@ -5,6 +5,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { formatBytes } from './feedback-attachments.js';
 
 const PROMPT_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), 'prompts');
 const templateCache = new Map();
@@ -120,6 +121,27 @@ export function formatAttachments(attachments = []) {
   return lines.join('\n');
 }
 
+/** Format the user's feedback attachments list (name / media type / size). Empty => no section. */
+export function formatFeedbackAttachments(feedbackAttachments = [], { precededByBlock = false } = {}) {
+  if (!Array.isArray(feedbackAttachments) || !feedbackAttachments.length) return '';
+  const lines = [
+    '## 验收反馈附件',
+    '',
+    '以下附件随本条消息一并发送（验收反馈 / 补充说明的反馈附件），请结合附件内容处理：',
+  ];
+  for (const item of feedbackAttachments) {
+    if (!item || typeof item !== 'object') continue;
+    const name = String(item.name ?? '未命名附件')
+      .replace(/[`\r\n]+/g, ' ')
+      .trim();
+    const mediaType = String(item.mediaType ?? 'application/octet-stream');
+    const size = Number.isFinite(Number(item.size)) ? formatBytes(Number(item.size)) : '未知大小';
+    lines.push(`- \`${name}\`（类型：${mediaType}，大小：${size}）`);
+  }
+  if (lines.length === 3) return '';
+  return `${precededByBlock ? '\n' : ''}${lines.join('\n')}`;
+}
+
 /**
  * Build the prompt for a first-fix or rework session.
  * @param {object} input
@@ -137,6 +159,7 @@ export function buildFixPrompt({
   feedback = null,
   note = null,
   attachments = [],
+  feedbackAttachments = [],
   commitName = '',
   commitEmail = '',
   requireRequirementId = true,
@@ -154,6 +177,11 @@ export function buildFixPrompt({
     requireRequirementId && requirementId
       ? `- 需求 ID 必须是 **${requirementId}**，紧跟标题末尾、无空格。`
       : '- 已关闭「提交标题附带需求 ID」：不要给提交标题追加 [需求id] 后缀。';
+  const defectAttachmentsBlock = formatAttachments(attachments);
+  const feedbackAttachmentsBlock = formatFeedbackAttachments(feedbackAttachments, {
+    precededByBlock: Boolean(defectAttachmentsBlock),
+  });
+  const hasFeedbackAttachments = Boolean(feedbackAttachmentsBlock);
   const vars = {
     bugId: bug?.bugId ?? '',
     bugTitle: bug?.title ?? '',
@@ -166,11 +194,18 @@ export function buildFixPrompt({
     developmentBranch: requirement?.developmentBranch ?? project?.defaultBranch ?? 'main',
     selfCheckMaxRounds: String(selfCheckMaxRounds),
     defectDetails: formatDefectDetails(defect),
-    attachments: formatAttachments(attachments),
+    attachments: defectAttachmentsBlock,
+    feedbackAttachments: feedbackAttachmentsBlock,
     selfCheckChecklist:
       typeof selfCheckPrompt === 'string' && selfCheckPrompt.trim() ? selfCheckPrompt.trim() : getSelfCheckChecklist(),
-    reworkModeLabel: feedback ? '验收不通过反馈' : note ? '补充说明' : '未提供说明',
-    reworkNote: feedback || note || '（无）',
+    reworkModeLabel: feedback
+      ? '验收不通过反馈'
+      : note
+        ? '补充说明'
+        : hasFeedbackAttachments
+          ? '验收反馈附件'
+          : '未提供说明',
+    reworkNote: feedback || note || (hasFeedbackAttachments ? '详见下方「验收反馈附件」' : '（无）'),
     reworkCount: String(bug?.reworkCount ?? 0),
     commitName: commitName || (commitEmail ? commitEmail.split('@')[0] : ''),
     commitEmail: commitEmail || '',

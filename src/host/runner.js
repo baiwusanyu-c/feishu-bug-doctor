@@ -22,6 +22,7 @@ import { formatLocalDate } from './util/rrule-lite.js';
 import { retryAsync } from './util/lock.js';
 import { normalizeReasonCode, labelForReasonCode } from './decide.js';
 import { normalizeSelfCheckPrompt, resolveProjectSelfCheckPrompt } from './self-check.js';
+import { attachmentFileExists, attachmentPathFor, storedAttachmentMetadata } from './feedback-attachments.js';
 
 function abortError() {
   const error = new Error('The operation was aborted');
@@ -425,7 +426,12 @@ export class Runner {
       plan = planRunFromEntries(entries.filter((entry) => !inFlightKeys.has(entry.bugKey)));
       planMeta = new Map();
       for (const item of plan) {
-        planMeta.set(item.bugKey, { mode: item.mode, feedback: item.feedback ?? null, note: item.note ?? null });
+        planMeta.set(item.bugKey, {
+          mode: item.mode,
+          feedback: item.feedback ?? null,
+          note: item.note ?? null,
+          attachments: Array.isArray(item.attachments) ? item.attachments : [],
+        });
       }
       const skippedCount = entries.length - plan.length;
       const run = state.runs.find((r) => r.runKey === runKey);
@@ -530,14 +536,24 @@ export class Runner {
         bug.reworkCount = Math.max(Number(bug.reworkCount ?? 0), prevLogRework);
         if (decision.rule === 6) {
           if (decision.note) bug.supplementNote = decision.note;
+          bug.supplementAttachments = storedAttachmentMetadata(decision.supplementAttachments);
           if (Number(bug.reworkCount ?? 0) <= prevLogRework) bug.reworkCount = prevLogRework + 1;
         }
-        if (decision.rule === 5 && decision.feedback) bug.acceptanceFeedback = decision.feedback;
+        if (decision.rule === 5) {
+          bug.acceptanceFeedback = decision.feedback ?? null;
+          bug.acceptanceAttachments = storedAttachmentMetadata(decision.acceptanceAttachments);
+        }
+        const attachmentCount =
+          decision.rule === 5
+            ? (decision.acceptanceAttachments?.length ?? 0)
+            : decision.rule === 6
+              ? (decision.supplementAttachments?.length ?? 0)
+              : 0;
         const detail =
           decision.rule === 5
-            ? `验收不通过 → 带反馈返工${decision.feedback ? `：「${String(decision.feedback).slice(0, 80)}」` : ''}`
+            ? `验收不通过 → 带反馈返工${decision.feedback ? `：「${String(decision.feedback).slice(0, 80)}」` : ''}${attachmentCount ? ` · 附件 ${attachmentCount} 个` : ''}`
             : decision.rule === 6
-              ? `补充说明 → 返工${decision.note ? `：「${String(decision.note).slice(0, 80)}」` : ''}`
+              ? `补充说明 → 返工${decision.note ? `：「${String(decision.note).slice(0, 80)}」` : ''}${attachmentCount ? ` · 附件 ${attachmentCount} 个` : ''}`
               : decision.reason;
         bug.phases = [
           ...(bug.phases ?? []),
@@ -736,6 +752,7 @@ export class Runner {
           b.status = 'completed';
           b.acceptanceStatus = null;
           b.acceptanceFeedback = null;
+          b.acceptanceAttachments = [];
           b.acceptedAt = null;
           b.rejectedAt = null;
           b.reasonCode = null;
@@ -877,6 +894,7 @@ export class Runner {
         bug.developmentBranch = req.developmentBranch;
         bug.acceptanceStatus = null;
         bug.acceptanceFeedback = null;
+        bug.acceptanceAttachments = [];
         bug.reasonCode = 'trellis_missing';
         bug.reason = gateError.message;
         bug.statusDetail = 'Trellis 门禁未通过';
@@ -967,6 +985,7 @@ export class Runner {
     feedback = null,
     note = null,
     selfCheckPrompt = undefined,
+    attachments = null,
   } = {}) {
     const state = this.registry.state;
     const found = findBugInState(state, bugKey);
@@ -1026,16 +1045,19 @@ export class Runner {
         if (note) live.supplementNote = note;
       }
       live.branch = live.branch || `fix/bug-${live.bugId}`;
+      const attachmentCount = Array.isArray(attachments) ? attachments.length : 0;
       live.phases = [
         ...(live.phases ?? []),
         makePhase({
           ...this._phaseInput(
             trigger === 'rework' ? '验收不通过 · 立即返工' : '立即诊治 · 单 bug 手动触发',
             feedback
-              ? `验收反馈：${String(feedback).slice(0, 120)}`
+              ? `验收反馈：${String(feedback).slice(0, 120)}${attachmentCount ? ` · 附件 ${attachmentCount} 个` : ''}`
               : note
-                ? `补充说明：${String(note).slice(0, 120)}`
-                : '已创建单 bug 手动轮次',
+                ? `补充说明：${String(note).slice(0, 120)}${attachmentCount ? ` · 附件 ${attachmentCount} 个` : ''}`
+                : attachmentCount
+                  ? `反馈附件 ${attachmentCount} 个`
+                  : '已创建单 bug 手动轮次',
             'now',
             at,
           ),
@@ -1048,11 +1070,14 @@ export class Runner {
       queuedBug = structuredClone(live);
     });
     this.cancelled.delete(bugKey);
-    this._trackRun(runKey, this._executeSingleRun({ runKey, reqId: req.id, bugKey, mode, feedback, note }));
+    this._trackRun(
+      runKey,
+      this._executeSingleRun({ runKey, reqId: req.id, bugKey, mode, feedback, note, attachments }),
+    );
     return { run: structuredClone(createdRun), bug: queuedBug, runKey };
   }
 
-  async _executeSingleRun({ runKey, reqId, bugKey, mode, feedback, note }) {
+  async _executeSingleRun({ runKey, reqId, bugKey, mode, feedback, note, attachments = null }) {
     const req = this._getReq(reqId);
     if (!req) throw new BugDoctorError('not_found', `需求 ${reqId} 不存在`);
     const project = this._getProject(req.projectId);
@@ -1066,6 +1091,7 @@ export class Runner {
           b.status = 'not_completed';
           b.acceptanceStatus = null;
           b.acceptanceFeedback = null;
+          b.acceptanceAttachments = [];
           b.reasonCode = 'trellis_missing';
           b.reason = gate.gateError.message;
           b.statusDetail = 'Trellis 门禁未通过';
@@ -1088,7 +1114,12 @@ export class Runner {
       await this._finalizeRun(runKey, { gateFailed: true });
       return;
     }
-    await this._processBug({ runKey, req, project, item: { bugKey, mode, feedback, note } });
+    await this._processBug({
+      runKey,
+      req,
+      project,
+      item: { bugKey, mode, feedback, note, attachments: attachments ?? [] },
+    });
     if (this.shutdownRequested) return;
     await this._mergeAndFinalize(runKey, req, project);
   }
@@ -1210,6 +1241,23 @@ export class Runner {
       const selectedSelfCheckPrompt =
         normalizeSelfCheckPrompt(liveBeforePrompt?.selfCheckPrompt) ||
         resolveProjectSelfCheckPrompt(this.registry.state, project).prompt;
+      // Feedback attachments: resolve each snapshot entry back to a staged file under
+      // <dataDir>/feedback/<bugId>/. Only existing files are forwarded; missing ones are noted.
+      const runtimeFeedbackAttachments = [];
+      const missingFeedbackAttachments = [];
+      for (const attachment of Array.isArray(item.attachments) ? item.attachments : []) {
+        if (!attachment || typeof attachment !== 'object') continue;
+        const meta = storedAttachmentMetadata([attachment])[0];
+        if (!meta) continue;
+        const candidates = [];
+        if (typeof attachment.path === 'string' && attachment.path) candidates.push(attachment.path);
+        const stagedPath = attachmentPathFor({ dataDir: this.config.dataDir, bugId, attachment });
+        if (stagedPath && !candidates.includes(stagedPath)) candidates.push(stagedPath);
+        const foundPath = candidates.find((candidate) => attachmentFileExists(candidate));
+        if (foundPath) runtimeFeedbackAttachments.push({ ...meta, path: foundPath });
+        else missingFeedbackAttachments.push(meta);
+      }
+      const feedbackAttachmentsForPrompt = storedAttachmentMetadata(runtimeFeedbackAttachments);
       const prompt = buildFixPrompt({
         mode,
         bug: liveBeforePrompt,
@@ -1223,9 +1271,28 @@ export class Runner {
         feedback: item.feedback ?? null,
         note: item.note ?? null,
         attachments,
+        feedbackAttachments: feedbackAttachmentsForPrompt,
         requireRequirementId: this._settings().requireRequirementId !== false,
         ...(commitIdentity?.email ? { commitName: commitIdentity.name ?? '', commitEmail: commitIdentity.email } : {}),
       });
+      if (missingFeedbackAttachments.length) {
+        const names = missingFeedbackAttachments
+          .map((a) => a.name)
+          .join('、')
+          .slice(0, 120);
+        await this._patchBug(bugKey, (b) => {
+          b.phases = [
+            ...(b.phases ?? []),
+            makePhase({
+              ...this._phaseInput(
+                '反馈附件暂存文件缺失',
+                `${missingFeedbackAttachments.length} 个反馈附件未找到暂存文件，已忽略且不会随本次会话发送：${names}`,
+                'warn',
+              ),
+            }),
+          ];
+        });
+      }
       await this._patchBug(bugKey, (b) => {
         b.status = 'fixing';
         if (!normalizeSelfCheckPrompt(b.selfCheckPrompt)) b.selfCheckPrompt = selectedSelfCheckPrompt;
@@ -1251,6 +1318,7 @@ export class Runner {
           prompt,
           signal,
           mode,
+          attachments: runtimeFeedbackAttachments,
           ...(liveBeforePrompt?.sessionId ? { sessionId: liveBeforePrompt.sessionId } : {}),
           onSession: async (sessionId) => {
             await this._patchBug(bugKey, (b) => {
@@ -1295,6 +1363,29 @@ export class Runner {
           if (title) {
             b.phases = [...(b.phases ?? []), makePhase({ ...this._phaseInput(title, detail, 'neutral') })];
           }
+        });
+      }
+      const delivery = launched?.delivery;
+      if (delivery && Number(delivery.total ?? 0) > 0) {
+        const nativeCount = Number(delivery.nativeCount ?? 0);
+        const fallbackCount = Number(delivery.fallbackCount ?? 0);
+        const title =
+          fallbackCount === 0
+            ? '反馈附件已随会话发送'
+            : nativeCount === 0
+              ? '反馈附件使用本地路径兜底'
+              : '反馈附件部分原生转发';
+        await this._patchBug(bugKey, (b) => {
+          b.phases = [
+            ...(b.phases ?? []),
+            makePhase({
+              ...this._phaseInput(
+                title,
+                `原生转发 ${nativeCount} 个 / 本地路径兜底 ${fallbackCount} 个`,
+                fallbackCount === 0 ? 'ok' : 'warn',
+              ),
+            }),
+          ];
         });
       }
 
@@ -1680,6 +1771,7 @@ export class Runner {
       b.status = 'completed';
       b.acceptanceStatus = null;
       b.acceptanceFeedback = null;
+      b.acceptanceAttachments = [];
       b.acceptedAt = null;
       b.rejectedAt = null;
       b.reasonCode = null;
@@ -1733,6 +1825,7 @@ export class Runner {
       b.status = 'not_completed';
       b.acceptanceStatus = null;
       b.acceptanceFeedback = null;
+      b.acceptanceAttachments = [];
       b.acceptedAt = null;
       b.rejectedAt = null;
       b.reasonCode = code;

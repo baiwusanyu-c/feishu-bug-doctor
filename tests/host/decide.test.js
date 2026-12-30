@@ -9,6 +9,7 @@ import {
   REASON_CODES,
   SKIP_RULE_DESCRIPTIONS,
 } from '../../src/host/decide.js';
+import { planRunFromEntries } from '../../src/host/phases/pull.js';
 
 const PENDING = '待处理';
 const completed = (extra = {}) => ({
@@ -122,6 +123,107 @@ describe('decide — 自动跳过矩阵 7 条规则', () => {
     expect(result.action).toBe('rework');
     expect(result.rule).toBe(6);
     expect(result.note).toBe('日志补充');
+  });
+
+  it('规则 5：只有验收反馈附件也能返工，并带出裁剪后的元数据', () => {
+    const attachment = {
+      id: 'att-1',
+      name: 'shot.png',
+      mediaType: 'image/png',
+      kind: 'image',
+      size: 12,
+      // Snapshot metadata must never leak storage details into the decision.
+      path: 'D:/secret/data/feedback/9001/att-1__shot.png',
+      dataBase64: 'c2VjcmV0',
+    };
+    const result = decide({
+      feishuStatus: PENDING,
+      bug: {},
+      log: completed({
+        acceptance_status: 'rejected',
+        acceptance_feedback: null,
+        acceptance_attachments: [attachment],
+      }),
+    });
+    expect(result.action).toBe('rework');
+    expect(result.rule).toBe(5);
+    expect(result.feedback).toBeNull();
+    expect(result.acceptanceAttachments).toEqual([
+      { id: 'att-1', name: 'shot.png', mediaType: 'image/png', kind: 'image', size: 12 },
+    ]);
+    expect(JSON.stringify(result)).not.toContain('secret');
+    expect(JSON.stringify(result)).not.toContain('dataBase64');
+  });
+
+  it('规则 5：日志未带附件时回退 bug.acceptanceAttachments', () => {
+    const result = decide({
+      feishuStatus: PENDING,
+      bug: {
+        acceptanceAttachments: [{ id: 'a2', name: 'console.log', mediaType: 'text/plain', kind: 'file', size: 8 }],
+      },
+      log: { status: 'completed', acceptance_status: 'rejected', acceptance_feedback: null },
+    });
+    expect(result.rule).toBe(5);
+    expect(result.action).toBe('rework');
+    expect(result.acceptanceAttachments).toEqual([
+      { id: 'a2', name: 'console.log', mediaType: 'text/plain', kind: 'file', size: 8 },
+    ]);
+  });
+
+  it('规则 6：只有补充附件（无补充文字）也能返工，并带出 supplementAttachments', () => {
+    const result = decide({
+      feishuStatus: PENDING,
+      bug: {
+        supplementAttachments: [{ id: 'a3', name: 'trace.zip', mediaType: 'application/zip', kind: 'file', size: 20 }],
+      },
+      log: { status: 'not_completed', acceptance_status: null, supplement_note: null },
+    });
+    expect(result.action).toBe('rework');
+    expect(result.rule).toBe(6);
+    expect(result.note).toBeNull();
+    expect(result.supplementAttachments).toEqual([
+      { id: 'a3', name: 'trace.zip', mediaType: 'application/zip', kind: 'file', size: 20 },
+    ]);
+  });
+
+  it('规则 6：日志里的 supplement_attachments 同样能触发返工', () => {
+    const result = decide({
+      feishuStatus: PENDING,
+      bug: {},
+      log: {
+        status: 'not_completed',
+        acceptance_status: null,
+        supplement_note: null,
+        supplement_attachments: [{ id: 'a4', name: 'log.txt', mediaType: 'text/plain', kind: 'file', size: 3 }],
+      },
+    });
+    expect(result.rule).toBe(6);
+    expect(result.supplementAttachments).toEqual([
+      { id: 'a4', name: 'log.txt', mediaType: 'text/plain', kind: 'file', size: 3 },
+    ]);
+  });
+
+  it('planRunFromEntries 把规则 5/6 的附件元数据带进返工计划', () => {
+    const acceptanceAttachment = { id: 'a1', name: 'shot.png', mediaType: 'image/png', kind: 'image', size: 5 };
+    const supplementAttachment = { id: 'a2', name: 'log.txt', mediaType: 'text/plain', kind: 'file', size: 6 };
+    const plan = planRunFromEntries([
+      {
+        bugKey: 'p:1',
+        decision: {
+          action: 'rework',
+          rule: 5,
+          feedback: null,
+          acceptanceAttachments: [acceptanceAttachment],
+        },
+      },
+      {
+        bugKey: 'p:2',
+        decision: { action: 'rework', rule: 6, note: null, supplementAttachments: [supplementAttachment] },
+      },
+      { bugKey: 'p:3', decision: { action: 'first-fix', rule: 7 } },
+    ]);
+    expect(plan.map((item) => item.attachments)).toEqual([[acceptanceAttachment], [supplementAttachment], []]);
+    expect(plan.map((item) => item.mode)).toEqual(['rework', 'rework', 'first-fix']);
   });
 
   it('规则 7：无日志（首次）→ 首次诊治', () => {

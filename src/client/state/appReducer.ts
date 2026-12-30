@@ -15,7 +15,7 @@ export type ConfirmAction =
 export type SelfCheckDialogTarget =
   | { kind: 'project'; projectId: string }
   | { kind: 'manual'; bugKey: string; note?: string | null }
-  | { kind: 'rework'; bugKey: string; feedback: string }
+  | { kind: 'rework'; bugKey: string; feedback: string; files?: File[] }
   | { kind: 'continue'; bugKey: string; note: string };
 
 export type DialogState =

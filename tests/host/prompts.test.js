@@ -222,6 +222,54 @@ describe('自检清单：七项覆盖、只评不改与输出要求', () => {
   });
 });
 
+describe('返工提示词：验收反馈附件清单', () => {
+  it('feedbackAttachments 非空时渲染名称、类型、大小，并说明随本条消息发送', () => {
+    const prompt = buildFixPrompt({
+      ...baseInput,
+      mode: 'rework',
+      feedback: '按钮错位',
+      feedbackAttachments: [
+        { name: 'shot.png', mediaType: 'image/png', kind: 'image', size: 2048 },
+        { name: 'console.log', mediaType: 'text/plain', kind: 'file', size: 512 },
+      ],
+    });
+    expect(prompt).toContain('## 验收反馈附件');
+    expect(prompt).toContain('随本条消息一并发送');
+    expect(prompt).toContain('`shot.png`（类型：image/png，大小：2.0 KB）');
+    expect(prompt).toContain('`console.log`（类型：text/plain，大小：512 B）');
+    expect(prompt).toContain('按钮错位');
+    expect(prompt).not.toContain('{{');
+  });
+
+  it('为空时不渲染该区块；纯附件反馈仍给出准确标签而不是「无说明」', () => {
+    const plain = buildFixPrompt({ ...baseInput, mode: 'rework', feedback: '仍有问题' });
+    expect(plain).not.toContain('验收反馈附件');
+    const attachmentsOnly = buildFixPrompt({
+      ...baseInput,
+      mode: 'rework',
+      feedbackAttachments: [{ name: 'shot.png', mediaType: 'image/png', kind: 'image', size: 10 }],
+    });
+    expect(attachmentsOnly).toContain('验收反馈附件 · 第');
+    expect(attachmentsOnly).toContain('详见下方「验收反馈附件」');
+    expect(attachmentsOnly).not.toContain('未提供说明');
+    expect(attachmentsOnly).not.toContain('（无）');
+    expect(attachmentsOnly).not.toContain('{{');
+  });
+
+  it('与缺陷附件同时存在时两个区块都保留，反馈附件在缺陷附件之后', () => {
+    const prompt = buildFixPrompt({
+      ...baseInput,
+      mode: 'rework',
+      feedback: '看截图',
+      attachments: [{ url: 'https://example.test/defect-shot.png' }],
+      feedbackAttachments: [{ name: 'feedback.png', mediaType: 'image/png', kind: 'image', size: 20 }],
+    });
+    expect(prompt).toContain('## 缺陷附件');
+    expect(prompt).toContain('## 验收反馈附件');
+    expect(prompt.indexOf('## 缺陷附件')).toBeLessThan(prompt.indexOf('## 验收反馈附件'));
+  });
+});
+
 describe('提示词长度回归：克制重复，不反弹', () => {
   it('首次修复较精简前至少缩短 30%', () => {
     const prompt = buildFixPrompt({ ...optimizedInput, mode: 'first-fix' });

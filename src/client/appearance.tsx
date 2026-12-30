@@ -1,4 +1,4 @@
-import { createContext, useContext, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, type ReactNode } from 'react';
 
 /** Built-in DSH theme preferences; `system` resolves through the OS colour scheme. */
 export type AppearancePreference = 'light' | 'dark' | 'system';
@@ -37,4 +37,39 @@ export function AppearanceProvider({ value, children }: { value: AppearanceState
 
 export function useAppearance(): AppearanceState | null {
   return useContext(AppearanceContext);
+}
+
+/**
+ * Bridge DSH's resolved scheme to the attributes the official Liquid Glass kit reads.
+ *
+ * The kit resolves dark mode from the nearest `[data-theme]` (or `html.dark`); DSH itself paints
+ * with `body[data-ds-dark-theme]`. Writing `data-theme` on `<html>` keeps every glass surface —
+ * including portals — aligned with the host, and restoring the previous values on unmount leaves
+ * a shared page untouched. Returns a disposer so it can be tested without React.
+ */
+export function syncDocumentTheme(scheme: AppearanceScheme): () => void {
+  if (typeof document === 'undefined') return () => undefined;
+  const html = document.documentElement;
+  const previousTheme = html.getAttribute('data-theme');
+  const previousAppearance = html.getAttribute('data-appearance');
+  const previousColorScheme = html.style.colorScheme;
+  html.setAttribute('data-theme', scheme);
+  html.setAttribute('data-appearance', scheme);
+  html.style.colorScheme = scheme;
+  return () => {
+    if (previousTheme === null) html.removeAttribute('data-theme');
+    else html.setAttribute('data-theme', previousTheme);
+    if (previousAppearance === null) html.removeAttribute('data-appearance');
+    else html.setAttribute('data-appearance', previousAppearance);
+    html.style.colorScheme = previousColorScheme;
+  };
+}
+
+/** Keep the document-level theme attributes in sync while an AppearanceProvider is active. */
+export function useDocumentTheme(appearance: AppearanceState | null | undefined): void {
+  const scheme = appearance?.scheme;
+  useEffect(() => {
+    if (!scheme) return undefined;
+    return syncDocumentTheme(scheme);
+  }, [scheme]);
 }

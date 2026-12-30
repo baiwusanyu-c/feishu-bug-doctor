@@ -37,7 +37,7 @@ describe('<AcceptForm />', () => {
     expect(onAccept).not.toHaveBeenCalled();
     expect(onReject).not.toHaveBeenCalled();
 
-    fireEvent.click(screen.getByTestId('accept-radio-accepted'));
+    fireEvent.click(screen.getByRole('radio', { name: '验收通过' }));
     expect(submit).not.toBeDisabled();
     expect(onAccept).not.toHaveBeenCalled();
     fireEvent.click(submit);
@@ -50,14 +50,30 @@ describe('<AcceptForm />', () => {
     const onReject = vi.fn(async () => true);
     render(<AcceptForm onAccept={onAccept} onReject={onReject} />);
     expect(screen.queryByTestId('accept-feedback')).not.toBeInTheDocument();
-    fireEvent.click(screen.getByTestId('accept-radio-rejected'));
+    fireEvent.click(screen.getByRole('radio', { name: '验收不通过' }));
     const submit = screen.getByTestId('accept-submit');
     expect(submit).toBeDisabled();
     const feedback = screen.getByTestId('accept-feedback');
     fireEvent.change(feedback, { target: { value: 'A4 打印右侧被裁掉 8px' } });
     expect(submit).not.toBeDisabled();
     fireEvent.click(submit);
-    await waitFor(() => expect(onReject).toHaveBeenCalledWith('A4 打印右侧被裁掉 8px'));
+    await waitFor(() => expect(onReject).toHaveBeenCalledWith('A4 打印右侧被裁掉 8px', []));
+    expect(onAccept).not.toHaveBeenCalled();
+  });
+
+  it('allows rejection with an attachment and no text, and forwards the File to the callback', async () => {
+    const onAccept = vi.fn(async () => true);
+    const onReject = vi.fn(async () => true);
+    render(<AcceptForm onAccept={onAccept} onReject={onReject} />);
+    fireEvent.click(screen.getByRole('radio', { name: '验收不通过' }));
+    const submit = screen.getByTestId('accept-submit');
+    expect(submit).toBeDisabled();
+    const file = new File(['screenshot-bytes'], '列头错位.png', { type: 'image/png' });
+    fireEvent.change(screen.getByTestId('accept-attachment-input'), { target: { files: [file] } });
+    expect(await screen.findByTestId('accept-attachment-item')).toBeInTheDocument();
+    expect(submit).not.toBeDisabled();
+    fireEvent.click(submit);
+    await waitFor(() => expect(onReject).toHaveBeenCalledWith('', [file]));
     expect(onAccept).not.toHaveBeenCalled();
   });
 });

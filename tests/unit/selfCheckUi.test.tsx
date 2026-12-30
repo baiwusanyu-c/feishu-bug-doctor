@@ -135,7 +135,7 @@ describe('self-check prompt dialogs', () => {
       bugKey: 'proj-panda:7897944646',
     });
     const acceptForm = await screen.findByTestId('accept-form');
-    fireEvent.click(within(acceptForm).getByText('验收不通过').closest('label')!);
+    fireEvent.click(within(acceptForm).getByRole('radio', { name: '验收不通过' }));
     fireEvent.change(within(acceptForm).getByTestId('accept-feedback'), { target: { value: '仍然错位' } });
     fireEvent.click(within(acceptForm).getByTestId('accept-submit'));
 

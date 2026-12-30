@@ -119,6 +119,26 @@ export interface BugPhase {
   linkHref?: string | null;
 }
 
+export type FeedbackAttachmentKind = 'image' | 'file';
+
+/** Metadata of a feedback attachment persisted by the Host; never carries bytes or host paths. */
+export interface FeedbackAttachmentMeta {
+  id: string;
+  name: string;
+  mediaType: string;
+  kind: FeedbackAttachmentKind;
+  size: number;
+}
+
+/** Wire payload sent to the Host when a review/supplement note is submitted. */
+export interface FeedbackAttachmentPayload {
+  name: string;
+  mediaType: string;
+  kind: FeedbackAttachmentKind;
+  size: number;
+  dataBase64: string;
+}
+
 export interface Bug {
   bugKey: string;
   bugId: string;
@@ -131,6 +151,7 @@ export interface Bug {
   status: BugStatus;
   acceptanceStatus?: AcceptanceStatus;
   acceptanceFeedback?: string | null;
+  acceptanceAttachments?: FeedbackAttachmentMeta[];
   acceptedAt?: string | null;
   rejectedAt?: string | null;
   reworkCount: number;
@@ -139,6 +160,7 @@ export interface Bug {
   reasonCode?: string | null;
   reason?: string | null;
   supplementNote?: string | null;
+  supplementAttachments?: FeedbackAttachmentMeta[];
   worktree?: string | null;
   branch?: string | null;
   branchMergedIntoAcceptance?: boolean;
@@ -435,8 +457,8 @@ export interface BugDoctorApi {
   cleanupWorktree(bugKey: string): Promise<CleanupResult>;
 
   accept(bugKey: string): Promise<AcceptResult>;
-  reject(bugKey: string, feedback: string, selfCheckPrompt?: string): Promise<Bug>;
-  addSupplement(bugKey: string, note: string, selfCheckPrompt?: string): Promise<Bug>;
+  reject(bugKey: string, feedback: string, selfCheckPrompt?: string, files?: File[]): Promise<Bug>;
+  addSupplement(bugKey: string, note: string, selfCheckPrompt?: string, files?: File[]): Promise<Bug>;
   setIgnore(bugKey: string, on: boolean): Promise<Bug>;
 
   getSettings(): Promise<SettingsView>;

@@ -1,0 +1,427 @@
+/*
+ * Agent-style feedback composer + the official glass controls that replaced hand-drawn pills.
+ * Brand values come from the semantic tokens only; dark mode follows body[data-ds-dark-theme] /
+ * [data-theme="dark"] via the token blocks in artideck-tokens.css.
+ */
+
+/* ------------------------------------------------ acceptance decision (GlassTabs) */
+
+.fbd-accept-choice-wrap {
+  margin-top: 10px;
+}
+
+.fbd-accept-tabs {
+  display: flex;
+  width: 100%;
+  max-width: 100%;
+  font-family: inherit;
+}
+
+.fbd-accept-tabs [role='radio'] {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.fbd-accept-choice-desc {
+  margin-top: 7px;
+}
+
+/* ------------------------------------------------ board group filter (GlassTabs) */
+
+.fbd-group-tabs.fbd-group-tabs {
+  gap: 12px;
+  align-items: center;
+}
+
+.fbd-group-tabs-scroll {
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+}
+
+.fbd-group-tabs-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+.fbd-group-tabs-control {
+  font-family: inherit;
+}
+
+.fbd-group-tab-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.fbd-group-tab-label .cnt {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--dsw-alias-bg-layer-2);
+  color: var(--dsw-alias-label-secondary);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.fbd-group-tabs-control [role='radio'][aria-checked='true'] .fbd-group-tab-label .cnt {
+  background: var(--fbd-brand-bg);
+  color: var(--dsw-alias-brand-primary);
+}
+
+.fbd-group-tabs-control [role='radio'] .fbd-group-tab-label.is-warn .cnt {
+  color: var(--fbd-fg-warn);
+}
+
+.fbd-group-tabs-control [role='radio'][aria-checked='true'] .fbd-group-tab-label.is-warn .cnt {
+  color: var(--fbd-fg-warn);
+}
+
+/* ------------------------------------------------ composer panel */
+
+.fbd-composer-note {
+  margin-top: 8px;
+}
+
+.fbd-feedback-box.fbd-composer {
+  position: relative;
+  margin-top: 8px;
+  padding: 10px 11px 9px;
+  border: 1px solid var(--fbd-glass-btn-border);
+  border-top: 1px solid var(--fbd-glass-btn-border);
+  border-radius: 14px;
+  background: var(--fbd-glass-input);
+  box-shadow: var(--fbd-glass-inset);
+  transition:
+    border-color 140ms ease,
+    box-shadow 140ms ease;
+}
+
+.fbd-composer:focus-within {
+  border-color: var(--dsw-alias-brand-primary);
+  box-shadow: var(--fbd-focus-ring), var(--fbd-glass-inset);
+}
+
+.fbd-composer.is-dragging {
+  border-color: var(--dsw-alias-brand-primary);
+}
+
+.fbd-composer .fbd-composer-label {
+  display: block;
+  margin: 0 0 6px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--dsw-alias-label-caption);
+}
+
+.fbd-composer .fbd-composer-input {
+  display: block;
+  width: 100%;
+  min-height: 76px;
+  max-height: 220px;
+  padding: 2px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--dsw-alias-label-primary);
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 1.6;
+  resize: vertical;
+  outline: none;
+  box-shadow: none;
+  field-sizing: content;
+}
+
+.fbd-composer .fbd-composer-input::placeholder {
+  color: var(--dsw-alias-label-caption);
+  opacity: 0.85;
+}
+
+.fbd-composer .fbd-composer-input:focus-visible {
+  border: 0 !important;
+  outline: none !important;
+  box-shadow: none !important;
+}
+
+.fbd-composer .fbd-composer-input:disabled {
+  cursor: not-allowed;
+  opacity: 0.65;
+}
+
+.fbd-composer-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 6px;
+  padding-top: 7px;
+  border-top: 1px solid color-mix(in srgb, var(--dsw-alias-border-l2) 55%, transparent);
+  min-height: 32px;
+}
+
+.fbd-composer-attach {
+  width: 32px;
+  padding-inline: 0;
+  background-color: var(--fbd-glass-btn);
+  color: var(--dsw-alias-label-primary);
+  box-shadow: none;
+}
+
+.fbd-composer-attach:hover:not(:disabled) {
+  background-color: var(--fbd-glass-btn-hover);
+}
+
+.fbd-composer-hint {
+  font-size: 11.5px;
+  color: var(--dsw-alias-label-caption);
+  line-height: 1.45;
+}
+
+.fbd-composer-count {
+  font-size: 11.5px;
+  color: var(--dsw-alias-label-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.fbd-composer-shortcut {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--dsw-alias-label-caption);
+  white-space: nowrap;
+}
+
+.fbd-composer-file-input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  border: 0;
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.fbd-composer-error {
+  margin-top: 6px;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--fbd-fg-error);
+}
+
+.fbd-composer-drop {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1.5px dashed var(--dsw-alias-brand-primary);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--fbd-glass-panel-strong) 92%, transparent);
+  color: var(--dsw-alias-brand-primary);
+  font-size: 12.5px;
+  font-weight: 600;
+  pointer-events: none;
+}
+
+/* ------------------------------------------------ attachment rail (DSH composer geometry) */
+
+.fbd-attachment-rail {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.fbd-attach-image {
+  position: relative;
+  width: 64px;
+  height: 64px;
+  flex: none;
+}
+
+.fbd-attach-image img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border: 0.5px solid var(--fbd-glass-btn-border);
+  border-radius: 12px;
+  background: var(--dsw-alias-bg-layer-2);
+}
+
+.fbd-attach-file {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  width: 240px;
+  max-width: 100%;
+  height: 64px;
+  padding: 0 12px;
+  border: 0.5px solid var(--fbd-glass-btn-border);
+  border-radius: 12px;
+  background: var(--fbd-glass-input);
+  box-sizing: border-box;
+  text-align: left;
+}
+
+.fbd-attach-file-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  flex: none;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.fbd-attach-file-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  padding: 8px 0;
+}
+
+.fbd-attach-file-name {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--dsw-alias-label-primary);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 21px;
+}
+
+.fbd-attach-file-meta {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--dsw-alias-label-caption);
+  font-size: 11.5px;
+  line-height: 16px;
+}
+
+.fbd-attach-remove {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--dsw-alias-label-primary);
+  color: var(--dsw-alias-bg-layer-1);
+  cursor: pointer;
+  transition: opacity 140ms ease;
+}
+
+.fbd-attach-file .fbd-attach-remove-file {
+  top: 6px;
+  right: 6px;
+}
+
+.fbd-attach-image .fbd-attach-remove,
+.fbd-attach-file .fbd-attach-remove-file {
+  opacity: 0;
+}
+
+.fbd-attach-image:hover .fbd-attach-remove,
+.fbd-attach-image:focus-within .fbd-attach-remove,
+.fbd-attach-file:hover .fbd-attach-remove-file,
+.fbd-attach-file:focus-within .fbd-attach-remove-file {
+  opacity: 1;
+}
+
+.fbd-attach-remove:focus-visible {
+  opacity: 1;
+  outline: 2px solid var(--dsw-alias-brand-primary);
+  outline-offset: 2px;
+}
+
+.fbd-attach-remove:disabled {
+  cursor: not-allowed;
+  opacity: 0.4;
+}
+
+@media (hover: none), (pointer: coarse) {
+  .fbd-attach-image .fbd-attach-remove,
+  .fbd-attach-file .fbd-attach-remove-file {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fbd-attach-remove {
+    transition: none;
+  }
+}
+
+/* ------------------------------------------------ rework confirmation files */
+
+.fbd-pending-files {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 6px;
+  padding: 0;
+  list-style: none;
+}
+
+.fbd-pending-file {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.fbd-pending-file-name {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--dsw-alias-label-primary);
+  font-weight: 500;
+}
+
+.fbd-pending-file-meta {
+  flex: none;
+  margin-left: auto;
+  color: var(--dsw-alias-label-caption);
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 760px) {
+  .fbd-composer-shortcut {
+    display: none;
+  }
+
+  .fbd-group-tabs.fbd-group-tabs {
+    align-items: stretch;
+  }
+
+  .fbd-group-tabs-scroll {
+    flex-basis: 100%;
+  }
+}

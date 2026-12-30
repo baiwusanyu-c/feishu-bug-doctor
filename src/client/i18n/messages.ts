@@ -453,14 +453,14 @@ export const en = {
   验收不通过: 'Reject',
   '写回日志 accepted；飞书 待处理 → 处理中 → 待验证；随后由你在 MR/PR 合入开发主分支':
     'Records accepted; Feishu moves Pending → In progress → Ready to verify; you then merge the bug branch via its MR/PR',
-  '必须填写验收反馈，返工次数 +1，立即复用当前 worktree 返工':
-    'Feedback is required. Rework count +1 and rework starts immediately in the same worktree.',
+  '填写反馈或上传附件，返工次数 +1，立即复用当前 worktree 返工':
+    'Add feedback or attach files. Rework count +1 and rework starts immediately in the same worktree.',
   '验收反馈（选「验收不通过」时必填）': 'Review feedback (required when rejecting)',
   '比如：分页第 2 页列头仍然错位；A4 打印时右侧被裁掉 8px。':
     'For example: page 2 headers are still misaligned; A4 printing cuts off 8px on the right.',
   提交验收: 'Submit review',
   未选择时禁用: 'Disabled until you choose',
-  '选择「验收不通过」时必须填写反馈': 'Feedback is required when rejecting',
+  '选择「验收不通过」时必须填写反馈或上传附件': 'Add feedback or attach at least one file when rejecting',
   '提交后立即写入 .doctor-log 并推进状态': 'Writes to .doctor-log and advances the status immediately',
   '提交没有成功，请查看提示后重试。': 'The submission failed. Check the message and try again.',
   补充说明后重试: 'Add a note and retry',
@@ -474,6 +474,39 @@ export const en = {
     'Saving adds 1 to the rework count and moves the bug to Fixing in the same worktree.',
   '保存没有成功，请查看提示后重试。': 'The save failed. Check the message and try again.',
   '已输入补充说明，可以保存并重试。': 'A note is ready to save and retry.',
+  '写清楚问题、复现步骤或期望结果；也可以只上传截图或文件。':
+    'Describe the problem, reproduction steps, or expected result — or just attach screenshots/files.',
+  '可只上传附件；返工会把附件一起发送到修复会话。':
+    'Attachments are enough on their own; rework sends them to the fix session together.',
+  添加附件: 'Add attachment',
+  '支持粘贴或拖入图片、文件': 'Paste or drop images and files',
+  '移除附件 {name}': 'Remove attachment {name}',
+  '最多添加 {count} 个附件': 'You can add up to {count} attachments',
+  '单个附件不能超过 {size}': 'Each attachment must be {size} or smaller',
+  '附件总大小不能超过 {size}': 'Attachments must total {size} or less',
+  空文件不能作为附件: 'Empty files cannot be attached',
+  '已添加 {count} 个附件': 'Added {count} attachments',
+  图片: 'Image',
+  文件: 'File',
+  仅附件: 'Attachments only',
+  '（仅附件）': '(attachments only)',
+  附件会随反馈一起发送到修复会话: 'Attachments are sent to the fix session with your feedback',
+  '读取附件失败，请重试。': 'Could not read the attachment. Try again.',
+  'Ctrl / ⌘ + Enter 提交': 'Ctrl / ⌘ + Enter to submit',
+  本次反馈附件: 'Feedback attachments',
+  '验收不通过时必须填写验收反馈或上传附件。': 'Add review feedback or attach at least one file when rejecting.',
+  '补充说明或附件至少填写一项。': 'Add a note or at least one attachment.',
+  '附件数据读取失败，请检查文件后重试。': 'Could not read the attachment data. Check the file and try again.',
+  粘贴的图片: 'Pasted image',
+  搜索时间段: 'Search time range',
+  没有匹配的时间段: 'No matching time range',
+  '补充说明（可只传附件）': 'Additional details (attachments are enough)',
+  '验收反馈（可只上传附件）': 'Review feedback (attachments are enough)',
+  '已输入补充说明或添加附件，可以保存并重试。': 'A note or attachment is ready to save and retry.',
+  '返工 ×{count}，已复用当前 worktree，并随反馈发送 {files} 个附件。':
+    'Rework ×{count}; reusing the same worktree and sending {files} attachments with the feedback.',
+  '复用原 worktree 与分支，并随反馈发送 {files} 个附件。':
+    'Reusing the same worktree and branch, and sending {files} attachments with the feedback.',
 
   // Bug rows
   '飞书 {status}': 'Feishu {status}',

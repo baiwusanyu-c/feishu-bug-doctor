@@ -43,6 +43,7 @@ export function bugFromDefect(defect, { project, requirement, now = new Date(), 
     status: 'discovered',
     acceptanceStatus: null,
     acceptanceFeedback: null,
+    acceptanceAttachments: [],
     acceptedAt: null,
     rejectedAt: null,
     reworkCount: 0,
@@ -51,6 +52,7 @@ export function bugFromDefect(defect, { project, requirement, now = new Date(), 
     reasonCode: null,
     reason: null,
     supplementNote: null,
+    supplementAttachments: [],
     worktree: null,
     branch: null,
     branchMergedIntoAcceptance: false,
@@ -162,6 +164,7 @@ export function selectPendingPool({
       bug.status = 'discovered';
       bug.acceptanceStatus = null;
       bug.acceptanceFeedback = null;
+      bug.acceptanceAttachments = [];
       bug.reasonCode = null;
       bug.reason = null;
       bug.runKey = null;
@@ -197,12 +200,21 @@ export function selectPendingPool({
 export function planRunFromEntries(entries = []) {
   return entries
     .filter((e) => e.decision.action === 'first-fix' || e.decision.action === 'rework')
-    .map((entry) => ({
-      ...entry,
-      mode: entry.decision.action === 'rework' ? 'rework' : 'first-fix',
-      feedback: entry.decision.action === 'rework' ? (entry.decision.feedback ?? null) : null,
-      note: entry.decision.action === 'rework' ? (entry.decision.note ?? null) : null,
-    }));
+    .map((entry) => {
+      const isRework = entry.decision.action === 'rework';
+      const attachments = !isRework
+        ? []
+        : entry.decision.rule === 5
+          ? (entry.decision.acceptanceAttachments ?? [])
+          : (entry.decision.supplementAttachments ?? []);
+      return {
+        ...entry,
+        mode: isRework ? 'rework' : 'first-fix',
+        feedback: isRework ? (entry.decision.feedback ?? null) : null,
+        note: isRework ? (entry.decision.note ?? null) : null,
+        attachments: Array.isArray(attachments) ? attachments : [],
+      };
+    });
 }
 
 export { decide, shouldAutoUnignore };

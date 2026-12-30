@@ -157,7 +157,7 @@ Bug 医生是一个运行在 DeepSeek Harness Web GUI 中的插件：它把飞�
 - 插件跟随 **DSH 的主题服务（`ctx.theme`）**：`preference` 只可能是 `light`、`dark` 或 `system`（也兼容第三方注册的主题 id）；`system` 由宿主的 `prefers-color-scheme` 监听解析。插件不再保存第二份主题状态。
 - 页面右上角的 `[主题图标 + 当前模式]` 菜单调用同一个 `ctx.theme.setTheme()`，与 **DSH 设置 → 通用 → 外观** 共享偏好，两处保持同步。独立预览（`pnpm dev`）用 `?theme=light|dark|system` 与 localStorage 复现同一套行为；Storybook 用 `Theme` 工具栏。
 - **调色板的真相是 `body[data-ds-dark-theme]`**：这是 DSH `theme-presenter` 切换的宿主属性。`.fbd-root` 与 `.fbd-scope`（弹窗、下拉、toast 等 portal 也带这个类）都声明自己的 token 域，所以离开 `.fbd-root` 的玻璃浮层也能继承。
-- Liquid Glass 的 shader 读取主题读的是 `data-theme`；在宿主没有 `data-theme` 的场景下，`glassThemeOf()` 额外识别 `body[data-ds-dark-theme]`，并在该属性变化时让 glass canvas 失效重绘。`data-appearance="light|dark"` 仅用于 Storybook / 设计稿预览（与宿主无关）。
+- **Liquid Glass v4 只读 `[data-theme]`（或 `html.dark`），不读 DSH 的 `body[data-ds-dark-theme]`**。`appearance.tsx` 的 `useDocumentTheme()` / `syncDocumentTheme()` 把 `ctx.theme` 解析后的 `scheme` 同步到 `<html data-theme data-appearance style.colorScheme>`，卸载时恢复原值；`.fbd-root` 同时带 `data-theme` / `data-appearance`。因此 DSH、独立预览与 Storybook 的暗色玻璃都走同一套官方判定，不再需要改 vendored 的 engine/controls。Tailwind 的 `dark:` variant 同时匹配 `body[data-ds-dark-theme]`、`[data-theme="dark"]` 与 `[data-appearance="dark"]`。
 - 主题切换不能只改根背景：`dark:` 工具类（通过 `@custom-variant dark`）、`--dsw-alias-*` token、玻璃 WebGL 材质、portal 浮层与原生 `color-scheme` 要同步生效。
 
 ## Colors
@@ -179,7 +179,7 @@ Bug 医生是一个运行在 DeepSeek Harness Web GUI 中的插件：它把飞�
 | 中性     | `--fbd-fg-neutral` / `--fbd-neutral-bg` / `--fbd-neutral-border` | 同上                       |
 | 等待验收 | `--fbd-awaiting-bg` + `--fbd-warn-*`                             | 同上                       |
 
-**Liquid Glass**：`--fbd-glass-panel`、`--fbd-glass-panel-strong`、`--fbd-glass-border`、`--fbd-glass-input`、`--fbd-glass-btn`、`--fbd-glass-btn-hover`、`--fbd-glass-drawer`。亮色偏冷白，暗色偏深蓝并降低高光；不要把白色 `rgba` 直接写进组件。背景雾光是 `--fbd-ambient-1/2/3` 三个低饱和 radial。
+**Liquid Glass**：`src/client/components/liquid-glass/` 已逐字节升级到官方 **v4.0.7**（`hybrid` 为默认玻璃，`liquid` 清透、`frosted` 磨砂；GlassCard 默认 `frosted`，可通过 `surface="liquid"` 保留旧外观）。玻璃控件只通过官方 props / className / `--glass-tint` 调样式，不修改 vendored 源码。`--fbd-glass-panel`、`--fbd-glass-panel-strong`、`--fbd-glass-border`、`--fbd-glass-input`、`--fbd-glass-btn`、`--fbd-glass-btn-hover`、`--fbd-glass-drawer` 供非玻璃面板与 composer 使用。亮色偏冷白，暗色偏深蓝并降低高光；不要把白色 `rgba` 直接写进组件。背景雾光是 `--fbd-ambient-1/2/3` 三个低饱和 radial。
 
 **选择与焦点**（本次主题整理新增的语义 token）：`--fbd-choice-bg` / `--fbd-choice-border` / `--fbd-choice-shadow` 用于「可勾选的列表行」；`--fbd-focus-line`、`--fbd-focus-halo`、`--fbd-focus-hover`、`--fbd-focus-soft`、`--fbd-focus-weak`、`--fbd-focus-lift`、`--fbd-focus-glow` 按亮/暗分别取值，统一输入、Select、选项和 radio 的 halo；`--fbd-link-hover`、`--fbd-chip-orange-fg/bg/border`、`--fbd-progress-from`、`--fbd-danger-solid` 同理。
 
@@ -214,10 +214,12 @@ Bug 医生是一个运行在 DeepSeek Harness Web GUI 中的插件：它把飞�
 ## Components
 
 - **页头外链（`HeaderExternalLinks`）**：GitHub → `https://github.com/baiwusanyu-c/feishu-bug-doctor`，X → `https://x.com/baiwusanyu`；只用图标（GitHub 18px / X 16px）的 40×40 GlassButton asChild 外链，`aria-label` + `title`，`target="_blank"` + `rel="noreferrer"`，就在语言之后、当前页动作之前。
-- **GlassSelect（`GlassSelect`）**：`label` 是给辅具的名字（可在字段内以 sr-only 形式隐藏）；`triggerId` 指向外部 `<label>`；48px 主表单尺寸，状态映射里的紧凑选择器为 32px、开发主分支选择器为 36px。触发器和选项列表共享同一个 `GlassPopup` 的折射和 spring。**触发规则弹窗的「规则类型」必须和状态名映射使用同一个 GlassSelect**，不要再出现原生 `<select>`。选项 hover/selected 使用品牌色文字 + `--fbd-brand-bg`，焦点用 `--fbd-focus-line` halo。
-- **弹出层**：`GlassDialog` 的遮罩只读 token；`GlassDialog` 的玻璃底色来自库的 `--glass-tint`。`GlassDropdownMenu` 的触发器和菜单分别 popup；主题菜单的三个选项是 `role="menuitemradio"` + `aria-checked`，选中行用 `--fbd-brand-bg`。主题菜单用 anchored 展开（不写 `over="center"`），`collisionPadding` 为 12；打开时 trigger 留在原处，展开态与页头外链 hover 的品牌环用 `::after` 绘制（GlassLayer 的 `[data-glass-ready]` 会清掉 host 的 border / box-shadow）。
+- **GlassSelect（`GlassSelect`）**：`label` 自带可见标签（不再用外部 `<label htmlFor>` / `triggerId`，v4 的 trigger 不透传这些 hook）；48px 主表单尺寸，状态映射里的紧凑选择器为 32px、开发主分支选择器为 36px。触发器和选项列表共享同一个 `GlassPopup` 的折射和 spring。**触发规则弹窗的「规则类型」必须和状态名映射使用同一个 GlassSelect**，不要再出现原生 `<select>`。缺陷工作台的时间段筛选直接使用官方 `GlassSelect` 的 `search`（`搜索时间段`）与 `empty`，不再维护手写虚拟列表克隆。选项 hover/selected 使用品牌色文字 + `--fbd-brand-bg`，焦点用 `--fbd-focus-line` halo。
+- **弹出层**：`GlassDialog` 的遮罩只读 token；`GlassDialog` 的玻璃底色来自库的 `--glass-tint`。`GlassDropdownMenu` 的触发器和菜单分别 popup；主题菜单的三个选项是 `role="menuitemradio"` + `aria-checked`，选中行用 `--fbd-brand-bg`。主题菜单用 anchored 展开（不写 `over="center"`），`collisionPadding` 为 12；打开时 trigger 留在原处，展开态的品牌环用 `::after` 绘制（GlassLayer 的 `[data-glass-ready]` 会清掉 host 的 border / box-shadow）。GitHub / X 两个页头外链**不绘制 hover 环**，只保留玻璃自身边缘与键盘 Tab 的焦点环。
+- **缺陷分组与验收结论（`GlassTabs`）**：工作台的 6 个分组筛选是官方 `GlassTabs`（`size="md"` 32px，与搜索框、清理按钮同高），放在 `.fbd-group-tabs-scroll` 内横向滚动，窄屏不撑破页面；「你的验收」的通过/不通过是官方 `GlassTabs`（`size="lg"` 40px、`surface="liquid"`，选中态为清晰的白色/深灰药丸），下方显示当前结论说明。两者都是 UI SDK radiogroup（`role="radio"` + `aria-checked`，方向键可切换），测试按可访问名称查询，不再依赖自绘 `.gtab` / `.fbd-accept-choice` 和隐藏原生 radio。
+- **验收/补充反馈 Composer（`FeedbackComposer`）**：行业 agent 输入框形态的**普通面板**（玻璃留给控件）：官方 `GlassButton` 回形针按钮 + 原生多行 textarea + 附件预览条。支持资源管理器选文件、Ctrl/⌘+V 粘贴图片/文件、拖入文件、逐个移除、附件 only 提交；单次 ≤8 个、单文件 ≤25MB、总计 ≤50MB，超限在面板内用 `role="alert"` 给出中文/英文错误。`Ctrl/⌘+Enter` 走表单同一条校验与提交路径。面板用 `--fbd-glass-input` / `--fbd-glass-btn-border` 与 `--fbd-focus-ring` 的圆角 halo；焦点态画在整个 composer 上（textarea 自身无边框、无方形 outline）。图片缩略图 64px、文件卡 240×64px，对齐 DSH 官方 composer 的几何尺寸。
 - **选择列表行（`.fbd-import-item`）**：可勾选的等待导入需求行必须有可辨识的边界：`--fbd-choice-bg` 底、`--fbd-choice-border` 1px 边、`--fbd-choice-shadow` 内高光。选中时切到品牌边 + `--fbd-brand-bg`；每行内是 18px、6px 圆角的原生 checkbox（用 token 着色 + SVG 勾），禁用行降低透明度但不丢选中状态。
-- **按钮**：`ActionButton` 包装真正的 `GlassButton`。主色 `tone="primary"`、危险 `tone="danger"` 用 tinted material；`clear` 用于次要操作。`fbd-gbtn-danger` 的底色取 `--fbd-danger-solid`。最小 32px 高，文本永远不换行。
+- **按钮**：`ActionButton` 包装真正的 `GlassButton`。主色 `tone="primary"`、危险 `tone="danger"` 用 tinted material；`clear` 用于次要操作。`fbd-gbtn-danger` 的底色取 `--fbd-danger-solid`。最小 32px 高，文本永远不换行。插件没有引入 Tailwind preflight，所以 `overrides.css` 的 scoped reset 必须把原生 `<button>` 的 `appearance` / `background-color` / `background-image` 清掉——官方 `GlassTabs` 的未选中项是原生 `<button>`，否则会在亮/暗模式露出浏览器 `buttonface` 灰底并让选中态失去对比。
 - **芯片**：Chip 语义色见 `--fbd-*-fg/bg/border`；待验收用黄、通过用绿、无法修复用红、已忽略用中性灰。
 - **设置页**：默认值 2 列；「提交标题附带需求 ID」是真实的 `Switch`（`role=switch`）—— 开启时修复提交 / 返工提交必须形如 `fix(<scope>): <描述>[<需求id>]`（runner 会校验并在必要时 amend）；关闭时不再要求、不追加 `[需求id]` 后缀，也不改写已有提交。验收合并提交同理。默认开启，兼容旧行为。
 - **数据密度**：行高约 56px 的卡片行，13/14px 正文，分组吸顶，图标 13–15px；`全部`、`搜索`、`筛选` 使用 48px 玻璃控件行。
@@ -227,7 +229,7 @@ Bug 医生是一个运行在 DeepSeek Harness Web GUI 中的插件：它把飞�
 **Do**
 
 - 只使用语义 token（`--dsw-alias-*` / `--fbd-*`）与 CSS 变量；新增颜色先加进 `artideck-tokens.css` 的亮/暗两块，再在组件里引用。
-- 让玻璃控件继续由 `liquid-glass` 组件渲染；通过 props / className / `--glass-tint` 调样式。`glassThemeOf()` 必须能从 `body[data-ds-dark-theme]` 解析暗色，并让主题变化触发重绘。
+- 让玻璃控件继续由 `liquid-glass` 组件渲染；通过 props / className / `--glass-tint` 调样式。主题变化由 `useDocumentTheme()` / `syncDocumentTheme()` 写到 `<html data-theme>`，并同步 `.fbd-root` 的 `data-theme` / `data-appearance`；不要重新引入 vendored 引擎补丁。
 - 使用 `appearance`（来自 DSH 的 `ctx.theme`）和 `ThemeMenu` 共享主题偏好；不要在插件里另存一套 `localStorage` 主题（仅 `src/client/dev/main.tsx` 的独立预览例外）。
 - 交互控件保留键盘焦点、`aria-label`、`aria-checked`、`role="switch"` 等 a11y 语义；弹窗由 `GlassDialog` 负责 focus trap 与 Esc。
 - 数字对齐用 `tabular-nums`；本地化文案走 i18n（所有新文案同时补 `en` 与 `zh` 自动字典），中文写入用 UTF-8。

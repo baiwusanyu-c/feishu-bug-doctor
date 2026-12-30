@@ -72,8 +72,8 @@ export interface AppActions {
   startManualFix(bugKey: string, note?: string, selfCheckPrompt?: string): Promise<boolean>;
   acceptBug(bugKey: string): Promise<boolean>;
   retryTransition(bugKey: string): Promise<boolean>;
-  rejectBug(bugKey: string, feedback: string, selfCheckPrompt?: string): Promise<boolean>;
-  addSupplement(bugKey: string, note: string, selfCheckPrompt?: string): Promise<boolean>;
+  rejectBug(bugKey: string, feedback: string, selfCheckPrompt?: string, files?: File[]): Promise<boolean>;
+  addSupplement(bugKey: string, note: string, selfCheckPrompt?: string, files?: File[]): Promise<boolean>;
   setIgnore(bugKey: string, on: boolean): Promise<boolean>;
   updateRequirementBranch(id: string, branch: string): Promise<boolean>;
   toggleTrigger(id: string, on: boolean): Promise<boolean>;
@@ -103,7 +103,7 @@ export interface AppActions {
   openInfo(title: string, message: string): void;
   openProjectSelfCheck(projectId: string): void;
   requestManualFix(bugKey: string): void;
-  requestRework(bugKey: string, feedback: string): Promise<boolean>;
+  requestRework(bugKey: string, feedback: string, files?: File[]): Promise<boolean>;
   requestContinueFix(bugKey: string, note: string): Promise<boolean>;
   submitSelfCheckDialog(prompt: string): Promise<boolean>;
   restoreProjectSelfCheck(projectId: string): Promise<boolean>;
@@ -486,11 +486,11 @@ export function useAppController(api: BugDoctorApi, options: UseAppControllerOpt
         return ok;
       },
 
-      rejectBug: async (bugKey, feedback, selfCheckPrompt) => {
+      rejectBug: async (bugKey, feedback, selfCheckPrompt, files) => {
         let ok = false;
         await runBusy(`reject:${bugKey}`, async () => {
           try {
-            const bug = await api.reject(bugKey, feedback, selfCheckPrompt);
+            const bug = await api.reject(bugKey, feedback, selfCheckPrompt, files);
             ok = true;
             if (bug.runKey) {
               dispatch({
@@ -502,7 +502,12 @@ export function useAppController(api: BugDoctorApi, options: UseAppControllerOpt
             dispatch({ type: 'set-group', group: 'fixing' });
             dispatch({ type: 'close-bug' });
             toast.success(t('验收已提交：不通过'), {
-              description: t('返工 ×{count}，已复用当前 worktree 启动返工。', { count: bug.reworkCount }),
+              description: files?.length
+                ? t('返工 ×{count}，已复用当前 worktree，并随反馈发送 {files} 个附件。', {
+                    count: bug.reworkCount,
+                    files: files.length,
+                  })
+                : t('返工 ×{count}，已复用当前 worktree 启动返工。', { count: bug.reworkCount }),
             });
           } catch (error) {
             presentError(error, t('提交验收失败'));
@@ -511,11 +516,11 @@ export function useAppController(api: BugDoctorApi, options: UseAppControllerOpt
         return ok;
       },
 
-      addSupplement: async (bugKey, note, selfCheckPrompt) => {
+      addSupplement: async (bugKey, note, selfCheckPrompt, files) => {
         let ok = false;
         await runBusy(`supplement:${bugKey}`, async () => {
           try {
-            const bug = await api.addSupplement(bugKey, note, selfCheckPrompt);
+            const bug = await api.addSupplement(bugKey, note, selfCheckPrompt, files);
             ok = true;
             if (bug.runKey) {
               dispatch({
@@ -527,7 +532,9 @@ export function useAppController(api: BugDoctorApi, options: UseAppControllerOpt
             dispatch({ type: 'set-group', group: 'fixing' });
             dispatch({ type: 'close-bug' });
             toast.success(t('已保存补充说明并重试'), {
-              description: t('复用原 worktree 与分支，进入「修复中」。'),
+              description: files?.length
+                ? t('复用原 worktree 与分支，并随反馈发送 {files} 个附件。', { files: files.length })
+                : t('复用原 worktree 与分支，进入「修复中」。'),
             });
           } catch (error) {
             presentError(error, t('保存补充说明失败'));
@@ -826,10 +833,13 @@ export function useAppController(api: BugDoctorApi, options: UseAppControllerOpt
       requestManualFix: (bugKey) => {
         dispatch({ type: 'open-dialog', dialog: { kind: 'self-check', target: { kind: 'manual', bugKey } } });
       },
-      requestRework: async (bugKey, feedback) => {
+      requestRework: async (bugKey, feedback, files) => {
         dispatch({
           type: 'open-dialog',
-          dialog: { kind: 'self-check', target: { kind: 'rework', bugKey, feedback } },
+          dialog: {
+            kind: 'self-check',
+            target: { kind: 'rework', bugKey, feedback, ...(files?.length ? { files } : {}) },
+          },
         });
         return true;
       },
@@ -868,7 +878,7 @@ export function useAppController(api: BugDoctorApi, options: UseAppControllerOpt
           if (target.kind === 'manual') {
             ok = await actionsNow.startManualFix(target.bugKey, target.note ?? undefined, normalized);
           } else if (target.kind === 'rework') {
-            ok = await actionsNow.rejectBug(target.bugKey, target.feedback, normalized);
+            ok = await actionsNow.rejectBug(target.bugKey, target.feedback, normalized, target.files);
           } else {
             ok = await actionsNow.addSupplement(target.bugKey, target.note, normalized);
           }

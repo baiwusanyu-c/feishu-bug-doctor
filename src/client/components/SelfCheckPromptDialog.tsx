@@ -5,6 +5,7 @@ import { ActionButton, TextButton } from './ActionButton';
 import { Chip } from './Chip';
 import { GlassDialog, GlassDialogContent, GlassDialogDescription, GlassDialogTitle } from './liquid-glass/glass-dialog';
 import { findBugInState, type SelfCheckDialogTarget } from '../state/appReducer';
+import { PendingFilesSummary } from './FeedbackComposer';
 import { createPromptDraftState, isPromptDraftDirty, promptDraftReducer, promptStats } from '../state/promptDraft';
 import { useApp } from '../state/AppContext';
 import { useI18n } from '../i18n';
@@ -342,7 +343,8 @@ function SelfCheckPromptDialogBody({ info }: { info: SelfCheckDialogInfo }) {
           {isRework ? (
             <div className="fbd-selfcheck-feedback">
               <strong>{t('本轮验收反馈')}</strong>
-              <span>{target.feedback}</span>
+              <span>{target.feedback || t('（仅附件）')}</span>
+              <PendingFilesSummary files={target.files} />
             </div>
           ) : null}
 

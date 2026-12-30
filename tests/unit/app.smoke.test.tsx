@@ -24,15 +24,15 @@ describe('<BugDoctorApp /> smoke', () => {
     await waitFor(() => expect(api.pendingRefreshCount).toBe(1));
     expect(screen.getByTestId('bug-row-7897944646')).toBeInTheDocument();
     expect(screen.getByText('5 个已修复，3 个等你验收')).toBeInTheDocument();
-    expect(screen.getByTestId('group-tab-acceptance')).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('radio', { name: /待验收/ })).toHaveAttribute('aria-checked', 'true');
 
     // A row click opens the acceptance drawer with the native radio group, default unselected.
     fireEvent.click(screen.getByText('报表分页错位'));
     const drawer = await screen.findByTestId('bug-drawer');
     expect(drawer).toBeInTheDocument();
     expect(screen.getByTestId('accept-submit')).toBeDisabled();
-    expect(screen.getByTestId('accept-radio-accepted')).not.toBeChecked();
-    expect(screen.getByTestId('accept-radio-rejected')).not.toBeChecked();
+    expect(screen.getByRole('radio', { name: '验收通过' })).not.toBeChecked();
+    expect(screen.getByRole('radio', { name: '验收不通过' })).not.toBeChecked();
   });
 
   it('renders the project list and opens a project board via its title button', async () => {

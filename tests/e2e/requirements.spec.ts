@@ -243,7 +243,7 @@ test.describe('P2 · 需求与调度', () => {
     const pull = page.getByTestId('manual-pull-712374811');
     await expect(pull).toContainText('手动拉取');
     await pull.click();
-    await expect(page.getByTestId('group-tab-pending')).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByRole('radio', { name: /待修复/ })).toHaveAttribute('aria-checked', 'true');
     await expect(page.getByTestId('pending-summary')).toContainText('3 个 bug 还没有开始修复');
     await expect(page.locator('[data-group="pending"]')).toHaveCount(3);
   });

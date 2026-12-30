@@ -1,20 +1,17 @@
 import { useReducer } from 'react';
 import { ActionButton } from './ActionButton';
+import { FeedbackComposer, useFeedbackDraft } from './FeedbackComposer';
 import { useI18n } from '../i18n';
 
 interface SupplementState {
-  note: string;
   submitting: boolean;
   error: string | null;
 }
 
-type SupplementAction =
-  { type: 'note'; value: string } | { type: 'submit' } | { type: 'failed'; message: string } | { type: 'done' };
+type SupplementAction = { type: 'submit' } | { type: 'failed'; message: string } | { type: 'done' };
 
 function supplementReducer(state: SupplementState, action: SupplementAction): SupplementState {
   switch (action.type) {
-    case 'note':
-      return { ...state, note: action.value, error: null };
     case 'submit':
       return { ...state, submitting: true, error: null };
     case 'failed':
@@ -28,25 +25,32 @@ function supplementReducer(state: SupplementState, action: SupplementAction): Su
 
 export interface SupplementFormProps {
   initialNote?: string;
-  onRetry: (note: string) => Promise<boolean>;
+  onRetry: (note: string, files: File[]) => Promise<boolean>;
 }
 
 /**
- * not-completed / interrupted path. A supplement is required for this path; it becomes part of
- * the rework prompt and the bug moves back to 修复中 on submit.
+ * not-completed path. A note or attachments are required; they become part of the rework
+ * prompt and the bug moves back to Fixing on submit, reusing the same worktree.
  */
 export function SupplementForm({ initialNote = '', onRetry }: SupplementFormProps) {
   const { t } = useI18n();
-  const [state, dispatch] = useReducer(supplementReducer, { note: initialNote, submitting: false, error: null });
-  const canSubmit = state.note.trim().length > 0 && !state.submitting;
+  const [state, dispatch] = useReducer(supplementReducer, { submitting: false, error: null });
+  const draft = useFeedbackDraft(initialNote);
+  const canSubmit = draft.canSubmit && !state.submitting;
+
   const submit = async (): Promise<void> => {
-    const note = state.note.trim();
-    if (!note || state.submitting) return;
+    const note = draft.text.trim();
+    if ((!note && draft.attachments.length === 0) || state.submitting) return;
     dispatch({ type: 'submit' });
-    const ok = await onRetry(note);
-    if (ok) dispatch({ type: 'done' });
-    else dispatch({ type: 'failed', message: t('保存没有成功，请查看提示后重试。') });
+    const ok = await onRetry(note, draft.files);
+    if (ok) {
+      draft.clear();
+      dispatch({ type: 'done' });
+    } else {
+      dispatch({ type: 'failed', message: t('保存没有成功，请查看提示后重试。') });
+    }
   };
+
   return (
     <section className="accept-box fbd-accept-box" aria-labelledby="fbd-supplement-title" data-testid="supplement-form">
       <div className="ab-head">
@@ -61,19 +65,20 @@ export function SupplementForm({ initialNote = '', onRetry }: SupplementFormProp
           </p>
         </div>
       </div>
-      <div className="feedback-box fbd-feedback-box">
-        <label htmlFor="fbd-supplement-note">{t('补充说明（必填）')}</label>
-        <textarea
-          id="fbd-supplement-note"
-          placeholder={t(
-            '比如：在 Chrome 1440 宽度 + 50 条/页的情况下，第 2 页列头与数据错位；附件第二张截图里有复现路径。',
-          )}
-          value={state.note}
-          onChange={(event) => dispatch({ type: 'note', value: event.target.value })}
-          disabled={state.submitting}
-          data-testid="supplement-note"
-        />
-      </div>
+      <p className="accept-hint fbd-composer-note">{t('可只上传附件；返工会把附件一起发送到修复会话。')}</p>
+      <FeedbackComposer
+        draft={draft}
+        testId="supplement"
+        textareaTestId="supplement-note"
+        label={t('补充说明（可只传附件）')}
+        placeholder={t(
+          '比如：在 Chrome 1440 宽度 + 50 条/页的情况下，第 2 页列头与数据错位；附件第二张截图里有复现路径。',
+        )}
+        disabled={state.submitting}
+        onSubmit={() => {
+          void submit();
+        }}
+      />
       <div className="accept-submit-row fbd-accept-submit-row">
         <ActionButton
           tone="primary"
@@ -92,9 +97,9 @@ export function SupplementForm({ initialNote = '', onRetry }: SupplementFormProp
           {state.error}
         </div>
       )}
-      {state.note.trim() && !state.submitting && (
+      {draft.canSubmit && !state.submitting && (
         <div className="sr-only" aria-live="polite">
-          {t('已输入补充说明，可以保存并重试。')}
+          {t('已输入补充说明或添加附件，可以保存并重试。')}
         </div>
       )}
     </section>

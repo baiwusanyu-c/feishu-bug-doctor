@@ -15,6 +15,7 @@ import { Chip } from '../components/Chip';
 import { EmptyState, SkeletonRows } from '../components/EmptyState';
 import { GlassCard } from '../components/liquid-glass/glass-card';
 import { GlassSelect } from '../components/liquid-glass/glass-select';
+import { GlassTabs } from '../components/liquid-glass/glass-tabs';
 import { AppInput } from '../components/AppInput';
 import { PageHeader } from '../components/PageHeader';
 import { ProjectTabs } from '../components/ProjectTabs';
@@ -42,7 +43,6 @@ import {
   timeBucketsForRuns,
   timeBucketOf,
 } from '../lib/format';
-import { TimeBucketSelect } from '../components/TimeBucketSelect';
 
 const GROUP_EMPTY: Record<BugGroupKey, { title: MessageKey; description: MessageKey }> = {
   fixing: {
@@ -374,28 +374,27 @@ export function BugBoardPage({ projectId }: { projectId: string }) {
 
             {group !== 'pending' && allRuns.length > 0 && (
               <div className="fbd-status-select fbd-pick-select" data-testid="time-picker">
-                <TimeBucketSelect
+                <GlassSelect
                   label={t('筛选时间段')}
+                  search={t('搜索时间段')}
+                  empty={t('没有匹配的时间段')}
                   value={bucket}
                   options={[
                     {
                       value: ALL_TIME_BUCKET,
-                      text: `${t('时间')} ${t('全部时间')}`,
                       label: PickOptionLabel(t('时间'), t('全部时间')),
                     },
                     ...timeBuckets.map((item) => {
                       const range = `${timeBucketLabel(item.value, locale)} · ${tp('{count} 轮', item.runCount)}`;
                       return {
                         value: item.value,
-                        text: `${t('时间')} ${range}`,
                         label: PickOptionLabel(t('时间'), range),
                       };
                     }),
                   ]}
                   onValueChange={(value) =>
-                    actions.selectTimeBucket(requirement.id, value === ALL_TIME_BUCKET ? null : value)
+                    actions.selectTimeBucket(requirement.id, !value || value === ALL_TIME_BUCKET ? null : value)
                   }
-                  triggerTestId="time-bucket-trigger"
                   className="!w-full"
                 />
               </div>
@@ -498,24 +497,24 @@ export function BugBoardPage({ projectId }: { projectId: string }) {
             </GlassCard>
           )}
 
-          <div className="group-tabs fbd-group-tabs" role="tablist" aria-label={t('缺陷分组')}>
-            {BUG_GROUPS.map((item) => {
-              const selected = group === item.key;
-              return (
-                <button
-                  key={item.key}
-                  type="button"
-                  role="tab"
-                  aria-selected={selected}
-                  className={`gtab${selected ? ' is-active' : ''}${item.warn ? ' is-warn' : ''}`}
-                  onClick={() => actions.setGroup(item.key)}
-                  data-testid={`group-tab-${item.key}`}
-                  data-count={counts[item.key]}
-                >
-                  {bugGroupLabel(item.key, locale)} <span className="cnt">{counts[item.key]}</span>
-                </button>
-              );
-            })}
+          <div className="group-tabs fbd-group-tabs">
+            <div className="fbd-group-tabs-scroll">
+              <GlassTabs<BugGroupKey>
+                aria-label={t('缺陷分组')}
+                size="md"
+                value={group}
+                onValueChange={(next) => actions.setGroup(next)}
+                className="fbd-group-tabs-control"
+                options={BUG_GROUPS.map((item) => ({
+                  value: item.key,
+                  label: (
+                    <span className={`fbd-group-tab-label${item.warn ? ' is-warn' : ''}`}>
+                      {bugGroupLabel(item.key, locale)} <span className="cnt">{counts[item.key]}</span>
+                    </span>
+                  ),
+                }))}
+              />
+            </div>
             <div className="fbd-search-row">
               {cleanableAccepted.length > 0 && (
                 <ActionButton

@@ -13,7 +13,9 @@
  * service is missing (or no session controller is wired), `launch` throws
  * FixSessionUnavailableError and the runner records a clear `not_completed` — it never crashes.
  */
+import fs from 'node:fs/promises';
 import { randomRequestId } from '../util/ids.js';
+import { formatBytes } from '../feedback-attachments.js';
 
 /**
  * Reuse the bug's DSH session for rework / continue-fix. Only once a bug has been reworked
@@ -58,6 +60,15 @@ function extractSessionId(value) {
   return String(value?.sessionId ?? value?.session_id ?? value?.value?.sessionId ?? value?.id ?? '').trim();
 }
 
+async function* streamOnce(bytes) {
+  yield new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+}
+
+function receiptIdOf(result) {
+  const id = result?.receiptId ?? result?.receipt?.receiptId ?? '';
+  return String(id ?? '').trim();
+}
+
 /**
  * Deterministic, bug-id-first session title. Rework reuses the same conversation, so the title
  * deliberately has no rework marker and never changes between attempts.
@@ -77,6 +88,7 @@ export class DshFixSessionDriver {
    * @param {() => object|undefined} options.getSessionController  resolves ctx.sessionController lazily
    * @param {() => object|undefined} [options.getWorkspaceRegistry] resolves ctx.workspaceRegistry lazily
    * @param {() => object|undefined} [options.getWorkingDirectory] resolves ctx.workingDirectory lazily
+   * @param {() => object|undefined} [options.getFileUploads] resolves ctx.fileUploads lazily
    * @param {import('../report.js').ReportStore} options.reportStore
    * @param {string} [options.timeZone]
    * @param {number} [options.waitTimeoutMs]  per-wait poll window (loops until idle)
@@ -88,6 +100,7 @@ export class DshFixSessionDriver {
     getSessionController,
     getWorkspaceRegistry,
     getWorkingDirectory,
+    getFileUploads,
     reportStore,
     timeZone = 'Asia/Shanghai',
     waitTimeoutMs = 60_000,
@@ -99,6 +112,7 @@ export class DshFixSessionDriver {
     this.getSessionController = getSessionController ?? (() => undefined);
     this.getWorkspaceRegistry = getWorkspaceRegistry ?? (() => undefined);
     this.getWorkingDirectory = getWorkingDirectory ?? (() => undefined);
+    this.getFileUploads = getFileUploads ?? (() => undefined);
     this.reportStore = reportStore;
     this.timeZone = timeZone;
     this.waitTimeoutMs = waitTimeoutMs;
@@ -202,6 +216,148 @@ export class DshFixSessionDriver {
   }
 
   /**
+   * Forward feedback attachments through the official DSH attachment pipeline:
+   *   - image → ctx.fileUploads.uploadImageStream (falls back to uploadStream as a normal file)
+   *   - other → ctx.fileUploads.uploadStream
+   * Receipts become `{ type: 'file', receiptId }` content parts appended after the text part.
+   * Any attachment that cannot be uploaded (service missing / upload error / read error) is left
+   * for the runner to reference by absolute local path in the prompt text.
+   */
+  async _deliverAttachments({ sessionId, attachments, signal }) {
+    const list = Array.isArray(attachments) ? attachments : [];
+    const contentParts = [];
+    const native = [];
+    const fallback = [];
+    const fallbackDetails = [];
+    if (!list.length) {
+      return {
+        contentParts,
+        fallbackSection: '',
+        delivery: { mode: 'none', total: 0, nativeCount: 0, fallbackCount: 0, native: [], fallback: [] },
+      };
+    }
+    const fileUploads = this._service(this.getFileUploads);
+    const canUpload = Boolean(fileUploads && typeof fileUploads.uploadStream === 'function');
+    for (const raw of list) {
+      if (!raw || typeof raw !== 'object') continue;
+      const filePath = typeof raw.path === 'string' ? raw.path.trim() : '';
+      const name =
+        String(raw.name ?? '').trim() || (filePath ? filePath.split(/[\\/]/).filter(Boolean).pop() : '') || '附件';
+      const mediaType = String(raw.mediaType || 'application/octet-stream').trim() || 'application/octet-stream';
+      const kind = raw.kind === 'image' ? 'image' : 'file';
+      const size = Number.isFinite(Number(raw.size)) ? Number(raw.size) : 0;
+      const base = { name, mediaType, kind, path: filePath, size };
+      const fail = (reason) => {
+        fallback.push(base);
+        fallbackDetails.push({ ...base, reason: String(reason || '上传失败') });
+      };
+      if (!filePath) {
+        fail('缺少本地文件路径');
+        continue;
+      }
+      let bytes;
+      try {
+        bytes = await fs.readFile(filePath);
+      } catch (error) {
+        if (signal?.aborted) throw abortError();
+        fail(error instanceof Error ? error.message : String(error));
+        continue;
+      }
+      if (signal?.aborted) throw abortError();
+      const upload = async (mode) => {
+        if (mode === 'image') {
+          if (!fileUploads || typeof fileUploads.uploadImageStream !== 'function') {
+            throw new Error('uploadImageStream 不可用');
+          }
+          return fileUploads.uploadImageStream({
+            sessionId,
+            data: streamOnce(bytes),
+            mediaType,
+            name,
+            signal,
+          });
+        }
+        if (!fileUploads || typeof fileUploads.uploadStream !== 'function') {
+          throw new Error('uploadStream 不可用');
+        }
+        return fileUploads.uploadStream({ sessionId, data: streamOnce(bytes), name, signal });
+      };
+      let receiptId = '';
+      let lastError = null;
+      const tryUpload = async (mode) => {
+        try {
+          receiptId = receiptIdOf(await upload(mode));
+          if (!receiptId) {
+            lastError = new Error('上传服务未返回 receiptId');
+            receiptId = '';
+          }
+        } catch (error) {
+          if (signal?.aborted) throw abortError();
+          lastError = error;
+          receiptId = '';
+        }
+      };
+      if (kind === 'image') {
+        await tryUpload('image');
+        if (!receiptId && canUpload) await tryUpload('file');
+      } else if (!canUpload) {
+        lastError = new Error('DSH fileUploads 服务不可用');
+      } else {
+        await tryUpload('file');
+      }
+      if (receiptId) {
+        native.push(base);
+        contentParts.push({ type: 'file', receiptId });
+      } else {
+        fail(lastError instanceof Error ? lastError.message : (lastError ?? '上传失败'));
+      }
+    }
+    const fallbackSection = fallbackDetails.length
+      ? [
+          '## 反馈附件（本地路径兜底）',
+          '',
+          '会话原生附件转发不可用或上传失败，以下反馈附件已保存在本机，请直接读取对应文件：',
+          ...fallbackDetails.map(
+            (item) =>
+              `- \`${String(item.name).replace(/[`\r\n]+/g, ' ')}\`（${item.mediaType}，${formatBytes(item.size)}）：\`${item.path}\``,
+          ),
+        ].join('\n')
+      : '';
+    const allPathsSection = list.length
+      ? [
+          '## 反馈附件（本地路径）',
+          '',
+          '原生会话附件未能被接收，以下反馈附件已保存在本机，请直接读取对应文件：',
+          ...list.map((item) => {
+            const raw = item && typeof item === 'object' ? item : {};
+            const name = String(raw.name ?? '未命名附件').replace(/[`\r\n]+/g, ' ');
+            const mediaType = String(raw.mediaType || 'application/octet-stream');
+            const size = Number.isFinite(Number(raw.size)) ? formatBytes(Number(raw.size)) : '未知大小';
+            const filePath = typeof raw.path === 'string' ? raw.path.trim() : '';
+            return `- \`${name}\`（${mediaType}，${size}）：\`${filePath || '缺少本地文件路径'}\``;
+          }),
+        ].join('\n')
+      : '';
+    const mode = fallback.length === 0 ? (native.length ? 'native' : 'none') : native.length ? 'mixed' : 'fallback';
+    return {
+      contentParts,
+      fallbackSection,
+      allPathsSection,
+      delivery: {
+        mode,
+        total: native.length + fallback.length,
+        nativeCount: native.length,
+        fallbackCount: fallback.length,
+        native: native.map((item) => item.name),
+        fallback: fallback.map((item) => item.name),
+        ...(fallbackDetails.length
+          ? { fallbackReasons: fallbackDetails.map((item) => ({ name: item.name, reason: item.reason })) }
+          : {}),
+      },
+    };
+  }
+
+  /**
    * For rework / continue-fix (and an automatic retry of a bug that already has a session),
    * reuse the bug's existing DSH session. Once the bug has been reworked more than
    * `forkAfterReworks` times, fork the previous session first (same event history prefix, new
@@ -296,9 +452,19 @@ export class DshFixSessionDriver {
 
   /**
    * Reuse (or create/fork) the DSH session in the worktree, prompt it and wait for idle.
-   * @returns {Promise<{sessionId:string, sessionReused:boolean, sessionForked:boolean, forkedFrom:string|null, outcome:string|null, report:object|null, fixSummary:string, selfCheck:object|null, reasonCode:string|null, reason:string|null, evidence:any}>}
+   * @returns {Promise<{sessionId:string, sessionReused:boolean, sessionForked:boolean, forkedFrom:string|null, outcome:string|null, report:object|null, fixSummary:string, selfCheck:object|null, reasonCode:string|null, reason:string|null, evidence:any, delivery:object}>}
    */
-  async launch({ bug, project, worktree, prompt, signal, onSession, mode = 'first-fix', sessionId } = {}) {
+  async launch({
+    bug,
+    project,
+    worktree,
+    prompt,
+    signal,
+    onSession,
+    mode = 'first-fix',
+    sessionId,
+    attachments = [],
+  } = {}) {
     const controller = this._controller();
     if (!worktree) throw new FixSessionUnavailableError('缺少 worktree，无法创建修复会话');
     if (signal?.aborted) throw abortError();
@@ -344,22 +510,63 @@ export class DshFixSessionDriver {
         /* progress callback errors must not break the session */
       }
     }
-    try {
-      await controller.prompt(
+    // Upload feedback attachments against the final session id (after reuse/fork/create), then
+    // append their receipts after the text part. Failures degrade to local paths in the text.
+    const attachmentDelivery = await this._deliverAttachments({
+      sessionId: resolvedSessionId,
+      attachments,
+      signal: controllerSignal,
+    });
+    const promptText = attachmentDelivery.fallbackSection
+      ? `${String(prompt ?? '')}${String(prompt ?? '').trim() ? '\n\n' : ''}${attachmentDelivery.fallbackSection}`
+      : String(prompt ?? '');
+    const submitPrompt = async (content) =>
+      controller.prompt(
         {
           requestId: randomRequestId(),
           sessionId: resolvedSessionId,
           mode: 'queue',
-          content: [{ type: 'text', text: String(prompt ?? '') }],
+          content,
           clientTimeZone: this.timeZone,
         },
         controllerSignal,
       );
+    try {
+      await submitPrompt([{ type: 'text', text: promptText }, ...attachmentDelivery.contentParts]);
     } catch (error) {
       if (controllerSignal.aborted) throw abortError();
-      throw new Error(`提交修复提示词失败：${error instanceof Error ? error.message : String(error)}`, {
-        cause: error,
-      });
+      // A model without image input rejects the whole prompt with session/attachment-invalid
+      // before anything is queued. Retry once as text + local attachment paths so the rework
+      // still reaches the conversation instead of failing the run.
+      const attachmentRejected =
+        error?.code === 'session/attachment-invalid' || /attachment-invalid/i.test(String(error?.message ?? ''));
+      if (attachmentDelivery.contentParts.length > 0 && attachmentRejected && attachmentDelivery.allPathsSection) {
+        const retryText = `${promptText}${promptText.trim() ? '\n\n' : ''}${attachmentDelivery.allPathsSection}`;
+        try {
+          await submitPrompt([{ type: 'text', text: retryText }]);
+        } catch (retryError) {
+          if (controllerSignal.aborted) throw abortError();
+          throw new Error(
+            `提交修复提示词失败：${retryError instanceof Error ? retryError.message : String(retryError)}`,
+            {
+              cause: retryError,
+            },
+          );
+        }
+        const delivery = attachmentDelivery.delivery;
+        delivery.mode = 'fallback';
+        delivery.native = [];
+        delivery.fallback = (Array.isArray(attachments) ? attachments : []).map((item) =>
+          String(item?.name ?? '未命名附件'),
+        );
+        delivery.nativeCount = 0;
+        delivery.fallbackCount = delivery.total;
+        attachmentDelivery.fallbackSection = attachmentDelivery.allPathsSection;
+      } else {
+        throw new Error(`提交修复提示词失败：${error instanceof Error ? error.message : String(error)}`, {
+          cause: error,
+        });
+      }
     }
 
     // Wait for quiescence. A session with no timeout (D9) may take a long time; we loop on
@@ -398,6 +605,7 @@ export class DshFixSessionDriver {
             reasonCode: 'other',
             reason: '修复会话在等待人工审批/输入，已安全结束本次等待（未自动拒绝；可在 UI 重试或人工介入）',
             evidence: null,
+            delivery: attachmentDelivery.delivery,
           };
         }
         await sleep(this.inputRetryDelayMs, controllerSignal);
@@ -420,6 +628,7 @@ export class DshFixSessionDriver {
       reasonCode: report?.reasonCode ?? null,
       reason: report?.reason ?? null,
       evidence: report?.evidence ?? null,
+      delivery: attachmentDelivery.delivery,
     };
   }
 

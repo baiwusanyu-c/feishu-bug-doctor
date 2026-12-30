@@ -131,7 +131,7 @@ describe('language switching', () => {
       />,
     );
     expect(await screen.findByRole('heading', { name: 'Bug board', level: 1 })).toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: /Pending fixes/ })).toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: /Pending fixes/ })).toBeInTheDocument();
     expect(screen.getAllByRole('button', { name: 'Fix now' }).length).toBeGreaterThan(0);
     expect(screen.getByRole('button', { name: 'Refresh pending' })).toBeInTheDocument();
   });

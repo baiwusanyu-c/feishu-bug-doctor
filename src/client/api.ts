@@ -27,6 +27,7 @@ import {
   type VerifyResult,
 } from './types';
 import { createTranslator } from './i18n';
+import { serializeFeedbackFiles } from './lib/feedbackAttachments';
 
 const DEFAULT_BASE = '/api/feishu-bug-doctor';
 
@@ -248,9 +249,28 @@ export function createHttpBugDoctorApi(options: HttpBugDoctorApiOptions = {}): B
     cleanupWorktree: (bugKey) => call<CleanupResult>('cleanupWorktree', [bugKey]),
 
     accept: (bugKey) => call<AcceptResult>('accept', [bugKey]),
-    reject: (bugKey, feedback, selfCheckPrompt?: string) => call<Bug>('reject', [bugKey, feedback, selfCheckPrompt]),
-    addSupplement: (bugKey, note, selfCheckPrompt?: string) =>
-      call<Bug>('addSupplement', [bugKey, note, selfCheckPrompt]),
+    reject: async (bugKey, feedback, selfCheckPrompt?: string, files?: File[]) => {
+      let attachments;
+      try {
+        attachments = await serializeFeedbackFiles(files);
+      } catch (error) {
+        throw new BugDoctorApiError('attachment_invalid', error instanceof Error ? error.message : String(error));
+      }
+      const args: unknown[] = [bugKey, feedback, selfCheckPrompt];
+      if (attachments.length) args.push(attachments);
+      return call<Bug>('reject', args);
+    },
+    addSupplement: async (bugKey, note, selfCheckPrompt?: string, files?: File[]) => {
+      let attachments;
+      try {
+        attachments = await serializeFeedbackFiles(files);
+      } catch (error) {
+        throw new BugDoctorApiError('attachment_invalid', error instanceof Error ? error.message : String(error));
+      }
+      const args: unknown[] = [bugKey, note, selfCheckPrompt];
+      if (attachments.length) args.push(attachments);
+      return call<Bug>('addSupplement', args);
+    },
     setIgnore: (bugKey, on) => call<Bug>('setIgnore', [bugKey, on]),
 
     getSettings: () => call<SettingsView>('getSettings'),

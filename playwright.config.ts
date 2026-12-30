@@ -7,7 +7,9 @@ export default defineConfig({
   retries: process.env.CI ? 1 : 0,
   workers: 2,
   reporter: [['list'], ['html', { open: 'never', outputFolder: 'playwright-report' }]],
-  timeout: 90_000,
+  // Liquid Glass v4 mounts a larger WebGL engine on every page (including the glass tabs and
+  // feedback composer); multi-dialog flows need more headroom than v3 under two workers on Windows.
+  timeout: 180_000,
   expect: { timeout: 8_000 },
   use: {
     baseURL: 'http://127.0.0.1:4173',

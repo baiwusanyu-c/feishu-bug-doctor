@@ -32,7 +32,7 @@ test.describe('界面语言', () => {
     await page.goto('/?lang=en#/projects/proj-panda/board?group=pending', { waitUntil: 'domcontentloaded' });
     await expect(page.getByTestId('bug-doctor-app')).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Bug board', level: 1 })).toBeVisible();
-    await expect(page.getByRole('tab', { name: /Pending fixes/ })).toBeVisible();
+    await expect(page.getByRole('radio', { name: /Pending fixes/ })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Refresh pending' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Fix now' }).first()).toBeVisible();
   });

@@ -69,7 +69,16 @@ test.describe('P1/P2/P3/P5/P6 · 首页品牌区与统一页头', () => {
         expect(box?.width).toBe(40);
         expect(box?.height).toBe(40);
         await link.hover();
-        await expect.poll(() => link.evaluate((el) => getComputedStyle(el, '::after').boxShadow)).not.toBe('none');
+        // Icon-only external links keep the glass rim clean: no hover halo / outline.
+        await expect
+          .poll(() =>
+            link.evaluate((el) => ({
+              after: getComputedStyle(el, '::after').boxShadow,
+              outline: getComputedStyle(el).outlineStyle,
+              boxShadow: getComputedStyle(el).boxShadow,
+            })),
+          )
+          .toEqual({ after: 'none', outline: 'none', boxShadow: expect.not.stringContaining('45, 92, 242') });
       }
 
       const order = await actions

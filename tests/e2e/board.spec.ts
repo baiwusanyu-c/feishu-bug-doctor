@@ -16,13 +16,13 @@ test.describe('P3 / P3b / P4 · 缺陷工作台与验收抽屉', () => {
     await expect(page.getByTestId('run-summary')).toContainText('仅本地');
     await page.getByRole('combobox', { name: '筛选时间段' }).click();
     await page.getByRole('option', { name: '时间 全部时间' }).click();
-    await expect(page.getByTestId('group-tab-acceptance')).toHaveAttribute('aria-selected', 'true');
-    await expect(page.getByTestId('group-tab-pending')).toContainText('3');
-    await expect(page.getByTestId('group-tab-fixing')).toContainText('2');
-    await expect(page.getByTestId('group-tab-acceptance')).toContainText('3');
-    await expect(page.getByTestId('group-tab-accepted')).toContainText('2');
-    await expect(page.getByTestId('group-tab-unfixable')).toContainText('2');
-    await expect(page.getByTestId('group-tab-ignored')).toContainText('7');
+    await expect(page.getByRole('radio', { name: /待验收/ })).toHaveAttribute('aria-checked', 'true');
+    await expect(page.getByRole('radio', { name: /待修复/ })).toContainText('3');
+    await expect(page.getByRole('radio', { name: /修复中/ })).toContainText('2');
+    await expect(page.getByRole('radio', { name: /待验收/ })).toContainText('3');
+    await expect(page.getByRole('radio', { name: /已通过/ })).toContainText('2');
+    await expect(page.getByRole('radio', { name: /无法修复/ })).toContainText('2');
+    await expect(page.getByRole('radio', { name: /已忽略/ })).toContainText('7');
 
     const waiting = page.locator('[data-group="acceptance"]');
     await expect(waiting).toHaveCount(3);
@@ -61,8 +61,8 @@ test.describe('P3 / P3b / P4 · 缺陷工作台与验收抽屉', () => {
     await expect(page.getByTestId('bug-drawer')).toBeVisible();
     const submit = page.getByTestId('accept-submit');
     await expect(submit).toBeDisabled();
-    await page.locator('.fbd-accept-choice').filter({ hasText: '验收通过' }).click();
-    await expect(page.getByTestId('accept-radio-accepted')).toBeChecked();
+    await page.getByTestId('accept-form').getByRole('radio', { name: '验收通过' }).click();
+    await expect(page.getByTestId('accept-form').getByRole('radio', { name: '验收通过' })).toBeChecked();
     await expect(submit).toBeEnabled();
     await submit.click();
     await expect(page.getByTestId('accept-result')).toBeVisible();
@@ -71,8 +71,8 @@ test.describe('P3 / P3b / P4 · 缺陷工作台与验收抽屉', () => {
     await page.locator('.fbd-drawer-close').click();
     await expect(page.getByTestId('bug-drawer')).toHaveCount(0);
     await expect(page.getByTestId('run-summary')).toContainText('5 个已修复，2 个等你验收');
-    await expect(page.getByTestId('group-tab-accepted')).toContainText('3');
-    await expect(page.getByTestId('group-tab-acceptance')).toContainText('2');
+    await expect(page.getByRole('radio', { name: /已通过/ })).toContainText('3');
+    await expect(page.getByRole('radio', { name: /待验收/ })).toContainText('2');
   });
 
   test('reject requires feedback, starts a rework run and then abort moves the bug to interrupted', async ({
@@ -81,8 +81,8 @@ test.describe('P3 / P3b / P4 · 缺陷工作台与验收抽屉', () => {
     await gotoApp(page, DEMO_ROUTES.board);
     await page.getByTestId('go-accept-7897944646').click();
     await expect(page.getByTestId('accept-form')).toBeVisible();
-    await page.locator('.fbd-accept-choice').filter({ hasText: '验收不通过' }).click();
-    await expect(page.getByTestId('accept-radio-rejected')).toBeChecked();
+    await page.getByTestId('accept-form').getByRole('radio', { name: '验收不通过' }).click();
+    await expect(page.getByTestId('accept-form').getByRole('radio', { name: '验收不通过' })).toBeChecked();
     const submit = page.getByTestId('accept-submit');
     await expect(submit).toBeDisabled();
     await page.getByTestId('accept-feedback').fill('A4 打印右侧仍被裁掉 8px');
@@ -92,7 +92,7 @@ test.describe('P3 / P3b / P4 · 缺陷工作台与验收抽屉', () => {
     await page.getByTestId('confirm-self-check').click();
     await expect(page.getByTestId('bug-self-check-dialog')).toHaveCount(0);
     await expect(page.getByTestId('bug-drawer')).toHaveCount(0);
-    await expect(page.getByTestId('group-tab-fixing')).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByRole('radio', { name: /修复中/ })).toHaveAttribute('aria-checked', 'true');
     const reworkRow = page.locator('[data-bug-key="proj-panda:7897944646"][data-group="fixing"]');
     await expect(reworkRow).toBeVisible();
     await expect(reworkRow).toContainText('返工中');
@@ -109,8 +109,46 @@ test.describe('P3 / P3b / P4 · 缺陷工作台与验收抽屉', () => {
     await expect(interrupted).toContainText('中断');
     await expect(interrupted).toContainText('用户终止');
     await expect(page.getByTestId('continue-7897944646')).toBeVisible();
-    await page.getByTestId('group-tab-unfixable').click();
+    await page.getByRole('radio', { name: /无法修复/ }).click();
     await expect(page.locator('[data-bug-key="proj-panda:7897944646"]')).toHaveCount(0);
+  });
+
+  test('reject accepts an attachment-only review: native file picker + pasted screenshot reach the rework dialog', async ({
+    page,
+  }) => {
+    await gotoApp(page, DEMO_ROUTES.board);
+    await page.getByTestId('go-accept-7897944646').click();
+    await page.getByTestId('accept-form').getByRole('radio', { name: '验收不通过' }).click();
+    const submit = page.getByTestId('accept-submit');
+    await expect(submit).toBeDisabled();
+
+    await page.getByTestId('accept-attachment-input').setInputFiles({
+      name: '列头错位.png',
+      mimeType: 'image/png',
+      buffer: Buffer.from('fake-png'),
+    });
+    await expect(page.getByTestId('accept-attachment-item')).toHaveCount(1);
+    await page.evaluate(() => {
+      const textarea = document.querySelector('[data-testid="accept-feedback"]');
+      if (!textarea) throw new Error('missing accept feedback textarea');
+      const data = new DataTransfer();
+      data.items.add(new File(['clipboard-image'], 'clipboard.png', { type: 'image/png' }));
+      textarea.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+    });
+    await expect(page.getByTestId('accept-attachment-item')).toHaveCount(2);
+    await expect(submit).toBeEnabled();
+    await submit.click();
+
+    const dialog = page.getByTestId('bug-self-check-dialog');
+    await expect(dialog).toBeVisible();
+    await expect(dialog).toContainText('（仅附件）');
+    await expect(dialog).toContainText('列头错位.png');
+    await expect(dialog).toContainText('clipboard.png');
+    await page.getByTestId('confirm-self-check').click();
+    await expect(page.getByTestId('bug-drawer')).toHaveCount(0);
+    await expect(page.getByRole('radio', { name: /修复中/ })).toHaveAttribute('aria-checked', 'true');
+    await page.locator('[data-bug-key="proj-panda:7897944646"][data-group="fixing"]').click();
+    await expect(page.getByTestId('bug-drawer')).toContainText('附件 2 个');
   });
 
   test('P3b pending pool: refresh, immediate single-bug fix, disappearance from the pool and abort', async ({
@@ -119,8 +157,8 @@ test.describe('P3 / P3b / P4 · 缺陷工作台与验收抽屉', () => {
     await page.goto(DEMO_ROUTES.pending, { waitUntil: 'domcontentloaded' });
     await expect(page.getByTestId('bug-doctor-app')).toBeVisible();
     await expect(page.getByTestId('pending-summary')).toContainText('3 个 bug 还没有开始修复');
-    await expect(page.getByTestId('group-tab-pending')).toHaveAttribute('aria-selected', 'true');
-    await expect(page.getByTestId('group-tab-pending')).toContainText('3');
+    await expect(page.getByRole('radio', { name: /待修复/ })).toHaveAttribute('aria-checked', 'true');
+    await expect(page.getByRole('radio', { name: /待修复/ })).toContainText('3');
     await expect(page.locator('[data-group="pending"]')).toHaveCount(3);
     await expect(page.getByRole('button', { name: /刷新待处理/ }).first()).toBeVisible();
     await expect(page.getByText(/「立即诊治」只在待修复行出现/)).toBeVisible();
@@ -129,17 +167,17 @@ test.describe('P3 / P3b / P4 · 缺陷工作台与验收抽屉', () => {
     await expect(page.getByTestId('bug-self-check-dialog')).toBeVisible();
     await page.getByTestId('confirm-self-check').click();
     await expect(page.getByTestId('bug-self-check-dialog')).toHaveCount(0);
-    await expect(page.getByTestId('group-tab-fixing')).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByRole('radio', { name: /修复中/ })).toHaveAttribute('aria-checked', 'true');
     const fixingRow = page.locator('[data-bug-key="proj-panda:7897944705"][data-group="fixing"]');
     await expect(fixingRow).toBeVisible();
     await expect(fixingRow).toContainText('修复中');
 
-    await page.getByTestId('group-tab-pending').click();
+    await page.getByRole('radio', { name: /待修复/ }).click();
     await expect(page.locator('[data-group="pending"]')).toHaveCount(2);
     await expect(page.locator('[data-bug-key="proj-panda:7897944705"]')).toHaveCount(0);
     await expect(page.getByTestId('pending-summary')).toContainText('2 个 bug 还没有开始修复');
 
-    await page.getByTestId('group-tab-fixing').click();
+    await page.getByRole('radio', { name: /修复中/ }).click();
     await page.getByTestId('abort-7897944705').click();
     await page.getByTestId('confirm-dialog-action').click();
     const interrupted = page.locator('[data-bug-key="proj-panda:7897944705"][data-group="fixing"]');
@@ -157,7 +195,7 @@ test.describe('P3 / P3b / P4 · 缺陷工作台与验收抽屉', () => {
     await expect(submit).toBeEnabled();
     await submit.click();
     await expect(page.getByTestId('bug-drawer')).toHaveCount(0);
-    await expect(page.getByTestId('group-tab-fixing')).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByRole('radio', { name: /修复中/ })).toHaveAttribute('aria-checked', 'true');
     const row = page.locator('[data-bug-key="proj-panda:7897944901"][data-group="fixing"]');
     await expect(row).toBeVisible();
     await expect(row).toContainText('返工 ×1');
@@ -167,20 +205,20 @@ test.describe('P3 / P3b / P4 · 缺陷工作台与验收抽屉', () => {
     await gotoApp(page, DEMO_ROUTES.board);
     const row = page.locator('[data-bug-key="proj-panda:7897944788"]');
     await row.getByRole('button', { name: '忽略' }).click();
-    await expect(page.getByTestId('group-tab-ignored')).toContainText('8');
+    await expect(page.getByRole('radio', { name: /已忽略/ })).toContainText('8');
     await expect(page.locator('[data-bug-key="proj-panda:7897944788"]')).toHaveCount(0);
-    await page.getByTestId('group-tab-ignored').click();
+    await page.getByRole('radio', { name: /已忽略/ }).click();
     const ignoredRow = page.locator('[data-bug-key="proj-panda:7897944788"][data-group="ignored"]');
     await expect(ignoredRow).toBeVisible();
     await expect(ignoredRow).toContainText('已忽略');
     await ignoredRow.getByRole('switch').click();
-    await expect(page.getByTestId('group-tab-ignored')).toContainText('7');
+    await expect(page.getByRole('radio', { name: /已忽略/ })).toContainText('7');
     await expect(page.locator('[data-bug-key="proj-panda:7897944788"]')).toHaveCount(0);
   });
 
   test('accepted bug with merged MR lets the user clean its worktree after confirmation', async ({ page }) => {
     await gotoApp(page, DEMO_ROUTES.board);
-    await page.getByTestId('group-tab-accepted').click();
+    await page.getByRole('radio', { name: /已通过/ }).click();
     const row = page.locator('[data-bug-key="proj-panda:7897944701"][data-group="accepted"]');
     await expect(row).toBeVisible();
     await expect(row.getByTestId('cleanup-7897944701')).toBeVisible();
@@ -194,7 +232,7 @@ test.describe('P3 / P3b / P4 · 缺陷工作台与验收抽屉', () => {
 
   test('accepted tab can clean up all worktrees after one confirmation', async ({ page }) => {
     await gotoApp(page, DEMO_ROUTES.board);
-    await page.getByTestId('group-tab-accepted').click();
+    await page.getByRole('radio', { name: /已通过/ }).click();
     const bulk = page.getByTestId('cleanup-all-worktrees');
     await expect(bulk).toBeVisible();
     await expect(bulk).toContainText('清理全部 worktree（2）');
@@ -212,7 +250,7 @@ test.describe('P3 / P3b / P4 · 缺陷工作台与验收抽屉', () => {
 
   test('accepted drawer cleanup button sits beside its explanation, not below it', async ({ page }) => {
     await gotoApp(page, DEMO_ROUTES.board);
-    await page.getByTestId('group-tab-accepted').click();
+    await page.getByRole('radio', { name: /已通过/ }).click();
     const row = page.locator('[data-bug-key="proj-panda:7897944701"]');
     await row.locator('.fbd-bug-title-btn').click();
     const drawer = page.getByTestId('bug-drawer');

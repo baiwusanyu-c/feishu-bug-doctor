@@ -10,9 +10,18 @@
 @import 'tailwindcss/theme.css' layer(theme);
 @import 'tailwindcss/utilities.css' layer(utilities);
 
-/* DSH marks dark mode on <body data-ds-dark-theme>; the artboards use [data-appearance]. */
-@custom-variant dark (&:where(body[data-ds-dark-theme], body[data-ds-dark-theme] *, [data-appearance="dark"], [data-appearance="dark"] *));
+/* DSH marks dark mode on <body data-ds-dark-theme>; the Liquid Glass v4 kit reads [data-theme],
+   which appearance.tsx mirrors onto <html>/.fbd-root; Storybook uses [data-appearance]. */
+@custom-variant dark (&:where(
+  body[data-ds-dark-theme],
+  body[data-ds-dark-theme] *,
+  [data-theme="dark"],
+  [data-theme="dark"] *,
+  [data-appearance="dark"],
+  [data-appearance="dark"] *
+));
 
 @import './artideck-tokens.css';
 @import './artideck-app.css';
 @import './overrides.css';
+@import './feedback.css';

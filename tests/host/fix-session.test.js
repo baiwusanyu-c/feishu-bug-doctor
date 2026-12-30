@@ -1,5 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
+import fs from 'node:fs/promises';
+import path from 'node:path';
 import { DshFixSessionDriver, buildBugSessionTitle } from '../../src/host/phases/fix-session.js';
+import { makeTempDir } from './helpers.js';
 
 function makeReport() {
   return {
@@ -48,11 +51,12 @@ function makeController(ids = ['session-ws', 'session-cwd']) {
   };
 }
 
-function makeDriver({ controller, workspaceRegistry, workingDirectory, report } = {}) {
+function makeDriver({ controller, workspaceRegistry, workingDirectory, report, fileUploads } = {}) {
   return new DshFixSessionDriver({
     getSessionController: () => controller,
     getWorkspaceRegistry: () => workspaceRegistry,
     getWorkingDirectory: () => workingDirectory,
+    getFileUploads: () => fileUploads,
     reportStore: { get: () => report ?? makeReport() },
     waitTimeoutMs: 10,
     inputRetryDelayMs: 1,
@@ -349,5 +353,265 @@ describe('buildBugSessionTitle', () => {
     );
     expect(buildBugSessionTitle({ bugId: '7240582173' })).toBe('#7240582173');
     expect(buildBugSessionTitle({ bugId: '1', title: 'x', reworkCount: 20 })).not.toContain('返工');
+  });
+});
+
+async function collectUpload(iterable) {
+  const chunks = [];
+  for await (const chunk of iterable) chunks.push(Buffer.from(chunk));
+  return Buffer.concat(chunks);
+}
+
+function makeFakeFileUploads({ failImage = false, failUpload = false } = {}) {
+  const calls = { uploadStream: [], uploadImageStream: [] };
+  let seq = 0;
+  return {
+    calls,
+    async uploadImageStream(args) {
+      const bytes = await collectUpload(args.data);
+      calls.uploadImageStream.push({ ...args, bytes });
+      if (failImage) throw new Error('image upload failed');
+      seq += 1;
+      return { receiptId: `img-${seq}`, image: { id: `img-${seq}` } };
+    },
+    async uploadStream(args) {
+      const bytes = await collectUpload(args.data);
+      calls.uploadStream.push({ ...args, bytes });
+      if (failUpload) throw new Error('file upload failed');
+      seq += 1;
+      return { receiptId: `file-${seq}`, file: { id: `file-${seq}` } };
+    },
+  };
+}
+
+async function stageFeedbackFiles() {
+  const dir = await makeTempDir('fbd-fix-att-');
+  const imagePath = path.join(dir, 'shot.png');
+  const filePath = path.join(dir, 'console.log');
+  await fs.writeFile(imagePath, 'png-bytes');
+  await fs.writeFile(filePath, 'log-bytes');
+  return { dir, imagePath, filePath };
+}
+
+describe('DshFixSessionDriver — feedback attachments', () => {
+  const oldSessionId = 'session-existing';
+
+  it('uploads image/file against the resolved session id and appends receipts after the text part', async () => {
+    const { imagePath, filePath } = await stageFeedbackFiles();
+    const controller = makeController(['never']);
+    const fileUploads = makeFakeFileUploads();
+    const driver = makeDriver({ controller, fileUploads });
+
+    const result = await driver.launch({
+      bug: { ...bug, sessionId: oldSessionId, reworkCount: 1 },
+      project,
+      worktree,
+      prompt: 'rework prompt',
+      mode: 'rework',
+      sessionId: oldSessionId,
+      attachments: [
+        { name: 'shot.png', mediaType: 'image/png', kind: 'image', size: 9, path: imagePath },
+        { name: 'console.log', mediaType: 'text/plain', kind: 'file', size: 9, path: filePath },
+      ],
+    });
+
+    // Reused session: uploads must target the resolved id, not a freshly created one.
+    expect(controller.calls.create).toEqual([]);
+    expect(fileUploads.calls.uploadImageStream).toHaveLength(1);
+    expect(fileUploads.calls.uploadStream).toHaveLength(1);
+    const imageCall = fileUploads.calls.uploadImageStream[0];
+    expect(imageCall.sessionId).toBe(oldSessionId);
+    expect(imageCall.name).toBe('shot.png');
+    expect(imageCall.mediaType).toBe('image/png');
+    expect(imageCall.bytes.toString()).toBe('png-bytes');
+    const fileCall = fileUploads.calls.uploadStream[0];
+    expect(fileCall.sessionId).toBe(oldSessionId);
+    expect(fileCall.name).toBe('console.log');
+    expect(fileCall.bytes.toString()).toBe('log-bytes');
+
+    const promptCall = controller.calls.prompt[0];
+    expect(promptCall.sessionId).toBe(oldSessionId);
+    expect(promptCall.content[0]).toEqual({ type: 'text', text: 'rework prompt' });
+    expect(promptCall.content.slice(1)).toEqual([
+      { type: 'file', receiptId: 'img-1' },
+      { type: 'file', receiptId: 'file-2' },
+    ]);
+    expect(promptCall.content[0].text).not.toContain(imagePath);
+    expect(result.delivery).toEqual({
+      mode: 'native',
+      total: 2,
+      nativeCount: 2,
+      fallbackCount: 0,
+      native: ['shot.png', 'console.log'],
+      fallback: [],
+    });
+  });
+
+  it('falls back from uploadImageStream to uploadStream for images and still delivers natively', async () => {
+    const { imagePath } = await stageFeedbackFiles();
+    const controller = makeController();
+    const fileUploads = makeFakeFileUploads({ failImage: true });
+    const driver = makeDriver({ controller, fileUploads });
+
+    const result = await driver.launch({
+      bug: { ...bug },
+      project,
+      worktree,
+      prompt: 'rework with image',
+      mode: 'rework',
+      attachments: [{ name: 'shot.png', mediaType: 'image/png', kind: 'image', size: 9, path: imagePath }],
+    });
+
+    expect(fileUploads.calls.uploadImageStream).toHaveLength(1);
+    expect(fileUploads.calls.uploadStream).toHaveLength(1);
+    expect(fileUploads.calls.uploadStream[0].name).toBe('shot.png');
+    expect(fileUploads.calls.uploadStream[0].bytes.toString()).toBe('png-bytes');
+    const promptCall = controller.calls.prompt[0];
+    expect(promptCall.content[0]).toEqual({ type: 'text', text: 'rework with image' });
+    expect(promptCall.content[1]).toEqual({ type: 'file', receiptId: 'file-1' });
+    expect(result.delivery).toMatchObject({
+      mode: 'native',
+      total: 1,
+      nativeCount: 1,
+      fallbackCount: 0,
+      native: ['shot.png'],
+      fallback: [],
+    });
+  });
+
+  it('retries as text + local paths when the model rejects native image parts before admission', async () => {
+    const { imagePath, filePath } = await stageFeedbackFiles();
+    const controller = makeController(['session-reject-image']);
+    let promptAttempts = 0;
+    controller.prompt = async (args) => {
+      promptAttempts += 1;
+      controller.calls.prompt.push(args);
+      if (args.content.some((part) => part.type === 'file')) {
+        const error = new Error('Model does not support image input');
+        error.code = 'session/attachment-invalid';
+        throw error;
+      }
+      return { accepted: true };
+    };
+    const fileUploads = makeFakeFileUploads();
+    const driver = makeDriver({ controller, fileUploads });
+
+    const result = await driver.launch({
+      bug: { ...bug, sessionId: 'session-existing', reworkCount: 1 },
+      project,
+      worktree,
+      prompt: 'rework with image and log',
+      mode: 'rework',
+      sessionId: 'session-existing',
+      attachments: [
+        { name: 'shot.png', mediaType: 'image/png', kind: 'image', size: 9, path: imagePath },
+        { name: 'console.log', mediaType: 'text/plain', kind: 'file', size: 9, path: filePath },
+      ],
+    });
+
+    // Native upload succeeded, the prompt was rejected before admission, then one text-only retry.
+    expect(fileUploads.calls.uploadImageStream).toHaveLength(1);
+    expect(fileUploads.calls.uploadStream).toHaveLength(1);
+    expect(promptAttempts).toBe(2);
+    expect(controller.calls.prompt[0].content.some((part) => part.type === 'file')).toBe(true);
+    const retry = controller.calls.prompt[1];
+    expect(retry.content).toHaveLength(1);
+    expect(retry.content[0].type).toBe('text');
+    expect(retry.content[0].text).toContain(imagePath);
+    expect(retry.content[0].text).toContain(filePath);
+    expect(result.delivery).toEqual({
+      mode: 'fallback',
+      total: 2,
+      nativeCount: 0,
+      fallbackCount: 2,
+      native: [],
+      fallback: ['shot.png', 'console.log'],
+    });
+  });
+
+  it('appends absolute local paths to the prompt when the fileUploads service is unavailable', async () => {
+    const { imagePath, filePath } = await stageFeedbackFiles();
+    const controller = makeController();
+    const driver = makeDriver({ controller });
+
+    const result = await driver.launch({
+      bug: { ...bug },
+      project,
+      worktree,
+      prompt: 'rework prompt',
+      mode: 'rework',
+      attachments: [
+        { name: 'shot.png', mediaType: 'image/png', kind: 'image', size: 9, path: imagePath },
+        { name: 'console.log', mediaType: 'text/plain', kind: 'file', size: 9, path: filePath },
+      ],
+    });
+
+    const promptCall = controller.calls.prompt[0];
+    expect(promptCall.content).toHaveLength(1);
+    const text = promptCall.content[0].text;
+    expect(text.startsWith('rework prompt')).toBe(true);
+    expect(text).toContain('## 反馈附件（本地路径兜底）');
+    expect(text).toContain(imagePath);
+    expect(text).toContain(filePath);
+    expect(text.indexOf('rework prompt')).toBeLessThan(text.indexOf('## 反馈附件'));
+    expect(result.delivery).toMatchObject({
+      mode: 'fallback',
+      total: 2,
+      nativeCount: 0,
+      fallbackCount: 2,
+      native: [],
+      fallback: ['shot.png', 'console.log'],
+    });
+  });
+
+  it('mixes native receipts with local-path fallback for failed uploads and missing files', async () => {
+    const { imagePath, filePath, dir } = await stageFeedbackFiles();
+    const missingPath = path.join(dir, 'gone.png');
+    const controller = makeController();
+    const fileUploads = makeFakeFileUploads({ failUpload: true });
+    const driver = makeDriver({ controller, fileUploads });
+
+    const result = await driver.launch({
+      bug: { ...bug },
+      project,
+      worktree,
+      prompt: 'rework prompt',
+      mode: 'rework',
+      attachments: [
+        { name: 'shot.png', mediaType: 'image/png', kind: 'image', size: 9, path: imagePath },
+        { name: 'console.log', mediaType: 'text/plain', kind: 'file', size: 9, path: filePath },
+        { name: 'gone.png', mediaType: 'image/png', kind: 'image', size: 9, path: missingPath },
+      ],
+    });
+
+    const promptCall = controller.calls.prompt[0];
+    const text = promptCall.content[0].text;
+    expect(text).toContain(filePath);
+    expect(text).toContain(missingPath);
+    expect(text).not.toContain(imagePath);
+    expect(promptCall.content.slice(1)).toEqual([{ type: 'file', receiptId: 'img-1' }]);
+    expect(result.delivery).toMatchObject({
+      mode: 'mixed',
+      total: 3,
+      nativeCount: 1,
+      fallbackCount: 2,
+      native: ['shot.png'],
+      fallback: ['console.log', 'gone.png'],
+    });
+  });
+
+  it('keeps a single text part and delivery mode none when no attachments are passed', async () => {
+    const controller = makeController();
+    const driver = makeDriver({ controller });
+    const result = await driver.launch({ bug: { ...bug }, project, worktree, prompt: 'fix it' });
+    expect(controller.calls.prompt[0].content).toEqual([{ type: 'text', text: 'fix it' }]);
+    expect(result.delivery).toEqual({
+      mode: 'none',
+      total: 0,
+      nativeCount: 0,
+      fallbackCount: 0,
+      native: [],
+      fallback: [],
+    });
   });
 });

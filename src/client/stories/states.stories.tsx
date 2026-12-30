@@ -17,7 +17,7 @@ import type { Bug } from '@/types';
 /**
  * P7 — state board: the chip / reason_code / acceptance radio / banner vocabulary.
  * Chips and banners use the flat semantic styles; the acceptance area is the real AcceptForm
- * (native radios + one submit) wired to mock handlers so both choices can be exercised here.
+ * (GlassTabs conclusion + one submit) wired to mock handlers so both choices can be exercised here.
  */
 function StateBoard() {
   const snapshot = createDemoSnapshot();
@@ -118,7 +118,7 @@ function StateBoard() {
 
           <div className="fbd-sb-grid-2">
             <div className="fbd-sb-panel">
-              <h3>验收 radio（真实 AcceptForm，可操作）</h3>
+              <h3>验收 GlassTabs（真实 AcceptForm，可操作）</h3>
               <AcceptForm
                 onAccept={async () => {
                   setLastSubmit('onAccept() → true（模拟验收通过）');

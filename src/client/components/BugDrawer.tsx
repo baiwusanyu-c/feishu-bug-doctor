@@ -400,14 +400,14 @@ export function BugDrawer() {
             <AcceptForm
               key={bug.bugKey}
               onAccept={() => actions.acceptBug(bug.bugKey)}
-              onReject={(feedback) => actions.requestRework(bug.bugKey, feedback)}
+              onReject={(feedback, files) => actions.requestRework(bug.bugKey, feedback, files)}
             />
           )}
           {group === 'unfixable' && (
             <SupplementForm
               key={bug.bugKey}
               initialNote={bug.supplementNote ?? ''}
-              onRetry={(note) => actions.addSupplement(bug.bugKey, note)}
+              onRetry={(note, files) => actions.addSupplement(bug.bugKey, note, undefined, files)}
             />
           )}
           {group === 'fixing' && interrupted && (

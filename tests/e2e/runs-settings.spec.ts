@@ -46,7 +46,7 @@ test.describe('P5 · 运行历史', () => {
 
     await page.getByTestId('open-run-712374811@2026-12-22').click();
     await expect(page.getByRole('heading', { name: '缺陷工作台', level: 1 })).toBeVisible();
-    await expect(page.getByTestId('group-tab-unfixable')).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByRole('radio', { name: /无法修复/ })).toHaveAttribute('aria-checked', 'true');
     await expect(page.getByTestId('gate-error-banner')).toContainText('门禁未通过');
     await expect(page.getByTestId('time-picker')).toContainText('12-22 01时');
   });
@@ -55,7 +55,7 @@ test.describe('P5 · 运行历史', () => {
     await gotoApp(page, DEMO_ROUTES.runs);
     await page.getByTestId('open-run-712374811@2026-12-23').click();
     await expect(page.getByRole('heading', { name: '缺陷工作台', level: 1 })).toBeVisible();
-    await expect(page.getByTestId('group-tab-acceptance')).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByRole('radio', { name: /待验收/ })).toHaveAttribute('aria-checked', 'true');
     await expect(page.getByTestId('time-picker')).toContainText('12-23 01时');
   });
 
@@ -510,15 +510,22 @@ test.describe('P6 · 设置', () => {
       waitUntil: 'domcontentloaded',
     });
     await expect(page.getByTestId('bug-drawer')).toBeVisible();
-    await page.locator('.fbd-accept-choice').filter({ hasText: '验收不通过' }).click();
+    await page.getByTestId('accept-form').getByRole('radio', { name: '验收不通过' }).click();
     const textarea = page.getByTestId('accept-feedback');
     await textarea.focus();
     const textareaStyles = await textarea.evaluate((el) => {
       const cs = getComputedStyle(el);
       return { outlineStyle: cs.outlineStyle, outlineWidth: cs.outlineWidth, boxShadow: cs.boxShadow };
     });
+    const composerStyles = await page.getByTestId('accept-composer').evaluate((el) => {
+      const cs = getComputedStyle(el);
+      return { boxShadow: cs.boxShadow, borderColor: cs.borderTopColor };
+    });
     expect(textareaStyles.outlineStyle).toBe('none');
-    expect(textareaStyles.boxShadow).not.toBe('none');
-    expect(textareaStyles.boxShadow).toContain('rgba(45, 92, 242');
+    // The agent-style composer draws the soft halo on its rounded panel, not as a square
+    // box-shadow around the bare textarea.
+    expect(textareaStyles.boxShadow).toBe('none');
+    expect(composerStyles.boxShadow).not.toBe('none');
+    expect(composerStyles.boxShadow).toContain('rgba(45, 92, 242');
   });
 });

@@ -43,6 +43,11 @@ import { buildLogDoc } from './docbuilder.js';
 import { buildRunSummary } from './summary.js';
 import { parseRemoteUrl } from './remote-url.js';
 import {
+  normalizeFeedbackAttachments,
+  removeSavedAttachments,
+  saveNormalizedFeedbackAttachments,
+} from './feedback-attachments.js';
+import {
   getBuiltinSelfCheckPrompt,
   getGlobalSelfCheckPrompt,
   isGlobalSelfCheckPromptCustom,
@@ -63,6 +68,13 @@ function nowIsoOf(now) {
 
 function requireString(value, message) {
   if (typeof value !== 'string' || !value.trim()) throw new BugDoctorError('invalid_args', message);
+  return value.trim();
+}
+
+/** Optional free-form text (feedback / supplement): undefined/null/blank => ''; non-string is invalid. */
+function optionalText(value, label) {
+  if (value === undefined || value === null) return '';
+  if (typeof value !== 'string') throw new BugDoctorError('invalid_args', `${label}必须是文本。`);
   return value.trim();
 }
 
@@ -221,12 +233,14 @@ export class BugDoctorService {
           this.overrides.getWorkspaceRegistry ?? (() => getCtxService(this.ctx, 'workspaceRegistry'));
         const getWorkingDirectory =
           this.overrides.getWorkingDirectory ?? (() => getCtxService(this.ctx, 'workingDirectory'));
+        const getFileUploads = this.overrides.getFileUploads ?? (() => getCtxService(this.ctx, 'fileUploads'));
         this.fixDriver =
           this.overrides.fixDriver ??
           new DshFixSessionDriver({
             getSessionController,
             getWorkspaceRegistry,
             getWorkingDirectory,
+            getFileUploads,
             reportStore: this.reportStore,
             timeZone: this.config.timezone,
             logger: this.logger,
@@ -522,6 +536,7 @@ export class BugDoctorService {
       live.acceptedAt = live.acceptedAt ?? now;
       live.rejectedAt = null;
       live.acceptanceFeedback = null;
+      live.acceptanceAttachments = [];
       live.status = 'completed';
       live.updatedAt = now;
       live.phases = [
@@ -614,9 +629,13 @@ export class BugDoctorService {
     return found ? found.bug : null;
   }
 
-  /** Reject acceptance with feedback → log/registry rejected + immediate rework run. */
-  async reject(bugKey, feedback, selfCheckPrompt) {
-    const trimmed = requireString(feedback, '验收不通过时必须填写验收反馈。');
+  /** Reject acceptance with feedback and/or attachments → log/registry rejected + immediate rework run. */
+  async reject(bugKey, feedback, selfCheckPrompt, attachments) {
+    const trimmed = optionalText(feedback, '验收反馈');
+    const normalizedAttachments = normalizeFeedbackAttachments(attachments);
+    if (!trimmed && !normalizedAttachments.length) {
+      throw new BugDoctorError('invalid_args', '验收不通过时必须填写验收反馈或上传反馈附件。');
+    }
     const found = this._requireBug(bugKey);
     const bug = found.bug;
     if (bug.acceptanceStatus === 'accepted') throw new BugDoctorError('conflict', '已通过的验收不能改为不通过。');
@@ -630,53 +649,71 @@ export class BugDoctorService {
       selfCheckPrompt,
       previousPrompt || resolveProjectSelfCheckPrompt(this._state(), project).prompt,
     );
+    const saved = await saveNormalizedFeedbackAttachments({
+      dataDir: this.config.dataDir,
+      bugId: bug.bugId,
+      attachments: normalizedAttachments,
+    });
     const at = this.now();
     const now = at.toISOString();
     const wasAwaiting = bug.status === 'completed' && bug.acceptanceStatus == null;
     const oldRunKey = bug.runKey;
-    await this.registry.mutate((state) => {
-      const live = findBugInStateUtil(state, bugKey)?.bug;
-      if (!live) return;
-      live.acceptanceStatus = 'rejected';
-      live.acceptanceFeedback = trimmed;
-      live.rejectedAt = now;
-      live.reworkCount = (live.reworkCount ?? 0) + 1;
-      live.status = 'fixing';
-      live.acceptanceBranch = null;
-      live.branchMergedIntoAcceptance = false;
-      live.mergeSkipped = false;
-      live.updatedAt = now;
-      live.phases = [
-        ...(live.phases ?? []),
-        makePhase({
-          ...this._phaseInput(
-            '验收不通过',
-            `「${trimmed.slice(0, 120)}」· 返工 ×${live.reworkCount} · 立即复用当前 worktree 返工`,
-            'bad',
-            at,
-          ),
-        }),
-      ];
-      const oldRun = state.runs.find((r) => r.runKey === oldRunKey);
-      if (oldRun && wasAwaiting) {
-        oldRun.counts.awaitingAcceptance = Math.max(0, (oldRun.counts.awaitingAcceptance ?? 0) - 1);
-      }
-    });
+    const attachmentCount = saved.metadata.length;
+    try {
+      await this.registry.mutate((state) => {
+        const live = findBugInStateUtil(state, bugKey)?.bug;
+        if (!live) return;
+        live.acceptanceStatus = 'rejected';
+        live.acceptanceFeedback = trimmed || null;
+        live.acceptanceAttachments = saved.metadata;
+        live.rejectedAt = now;
+        live.reworkCount = (live.reworkCount ?? 0) + 1;
+        live.status = 'fixing';
+        live.acceptanceBranch = null;
+        live.branchMergedIntoAcceptance = false;
+        live.mergeSkipped = false;
+        live.updatedAt = now;
+        const summary = trimmed ? `「${trimmed.slice(0, 120)}」` : '仅反馈附件';
+        live.phases = [
+          ...(live.phases ?? []),
+          makePhase({
+            ...this._phaseInput(
+              '验收不通过',
+              `${summary}${attachmentCount ? ` · 附件 ${attachmentCount} 个` : ''} · 返工 ×${live.reworkCount} · 立即复用当前 worktree 返工`,
+              'bad',
+              at,
+            ),
+          }),
+        ];
+        const oldRun = state.runs.find((r) => r.runKey === oldRunKey);
+        if (oldRun && wasAwaiting) {
+          oldRun.counts.awaitingAcceptance = Math.max(0, (oldRun.counts.awaitingAcceptance ?? 0) - 1);
+        }
+      });
+    } catch (error) {
+      await removeSavedAttachments(saved.attachments);
+      throw error;
+    }
     const updated = this._findBugForService(bugKey);
     await this._writeLogFromBug(updated, req, project);
     await this.runner.startSingleRun({
       bugKey,
       trigger: 'rework',
       mode: 'rework',
-      feedback: trimmed,
+      feedback: trimmed || null,
       selfCheckPrompt: prompt,
+      attachments: saved.attachments,
     });
     return clone(this._findBugForService(bugKey) ?? updated);
   }
 
-  /** Add a supplement note to a not_completed/interrupted bug and retry (reuses worktree). */
-  async addSupplement(bugKey, note, selfCheckPrompt) {
-    const trimmed = requireString(note, '补充说明不能为空。');
+  /** Add a supplement note and/or attachments to a not_completed/interrupted bug and retry. */
+  async addSupplement(bugKey, note, selfCheckPrompt, attachments) {
+    const trimmed = optionalText(note, '补充说明');
+    const normalizedAttachments = normalizeFeedbackAttachments(attachments);
+    if (!trimmed && !normalizedAttachments.length) {
+      throw new BugDoctorError('invalid_args', '补充说明不能为空，请填写说明或上传反馈附件。');
+    }
     const found = this._requireBug(bugKey);
     const bug = found.bug;
     if (this.runner?.isInFlight?.(bugKey)) {
@@ -692,34 +729,47 @@ export class BugDoctorService {
       selfCheckPrompt,
       existingSnapshot || resolveProjectSelfCheckPrompt(this._state(), project).prompt,
     );
+    const saved = await saveNormalizedFeedbackAttachments({
+      dataDir: this.config.dataDir,
+      bugId: bug.bugId,
+      attachments: normalizedAttachments,
+    });
     const at = this.now();
     const now = at.toISOString();
-    await this.registry.mutate((state) => {
-      const live = findBugInStateUtil(state, bugKey)?.bug;
-      if (!live) return;
-      live.supplementNote = trimmed;
-      live.reworkCount = (live.reworkCount ?? 0) + 1;
-      live.status = 'fixing';
-      live.reasonCode = null;
-      live.reason = null;
-      live.acceptanceStatus = null;
-      live.acceptanceFeedback = null;
-      live.acceptedAt = null;
-      live.rejectedAt = null;
-      live.elapsedLabel = '返工中 · 刚启动';
-      live.updatedAt = now;
-      live.phases = [
-        ...(live.phases ?? []),
-        makePhase({
-          ...this._phaseInput(
-            '补充说明后重试',
-            `补充说明：${trimmed.slice(0, 160)} · 复用原 worktree 与分支`,
-            'ok',
-            at,
-          ),
-        }),
-      ];
-    });
+    const attachmentCount = saved.metadata.length;
+    try {
+      await this.registry.mutate((state) => {
+        const live = findBugInStateUtil(state, bugKey)?.bug;
+        if (!live) return;
+        live.supplementNote = trimmed || null;
+        live.supplementAttachments = saved.metadata;
+        live.reworkCount = (live.reworkCount ?? 0) + 1;
+        live.status = 'fixing';
+        live.reasonCode = null;
+        live.reason = null;
+        live.acceptanceStatus = null;
+        live.acceptanceFeedback = null;
+        live.acceptanceAttachments = [];
+        live.acceptedAt = null;
+        live.rejectedAt = null;
+        live.elapsedLabel = '返工中 · 刚启动';
+        live.updatedAt = now;
+        live.phases = [
+          ...(live.phases ?? []),
+          makePhase({
+            ...this._phaseInput(
+              '补充说明后重试',
+              `${trimmed ? `补充说明：${trimmed.slice(0, 160)}` : '仅补充附件'}${attachmentCount ? ` · 附件 ${attachmentCount} 个` : ''} · 复用原 worktree 与分支`,
+              'ok',
+              at,
+            ),
+          }),
+        ];
+      });
+    } catch (error) {
+      await removeSavedAttachments(saved.attachments);
+      throw error;
+    }
     const updated = this._findBugForService(bugKey);
     // The last recorded outcome is still `not_completed`; the new run is only being queued.
     await this._writeLogFromBug(updated, req, project, { statusOverride: 'not_completed' });
@@ -727,8 +777,9 @@ export class BugDoctorService {
       bugKey,
       trigger: 'manual',
       mode: 'rework',
-      note: trimmed,
+      note: trimmed || null,
       selfCheckPrompt: prompt,
+      attachments: saved.attachments,
     });
     return clone(this._findBugForService(bugKey) ?? updated);
   }
@@ -1956,9 +2007,9 @@ export class BugDoctorService {
       case 'accept':
         return this.accept(a[0]);
       case 'reject':
-        return this.reject(a[0], a[1], a[2]);
+        return this.reject(a[0], a[1], a[2], a[3]);
       case 'addSupplement':
-        return this.addSupplement(a[0], a[1], a[2]);
+        return this.addSupplement(a[0], a[1], a[2], a[3]);
       case 'setIgnore':
         return this.setIgnore(a[0], a[1]);
       case 'getSettings':

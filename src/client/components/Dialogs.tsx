@@ -557,11 +557,8 @@ function TriggerDialog({ reqId, trigger }: { reqId: string; trigger?: Trigger })
         </GlassDialogDescription>
         <div className="fbd-dialog-form">
           <div className="fbd-dialog-field fbd-dialog-select">
-            <label htmlFor="fbd-trigger-kind">{t('规则类型')}</label>
             <GlassSelect
               label={t('规则类型')}
-              triggerId="fbd-trigger-kind"
-              triggerTestId="trigger-kind"
               value={state.kind}
               options={TRIGGER_KINDS.map((item) => ({ value: item.value, label: t(item.label) }))}
               onValueChange={(next) => {

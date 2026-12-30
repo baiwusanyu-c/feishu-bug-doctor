@@ -44,6 +44,17 @@
   :where(.fbd-root button, .fbd-scope button) {
     cursor: pointer;
   }
+
+  /* Tailwind preflight normally clears the native button chrome; this bundle imports Tailwind
+     without preflight so host controls stay untouched. The official Liquid Glass segmented
+     control relies on unselected items being transparent — without this reset the browser's
+     buttonface colour shows through (light grey in light mode, rgb(107 107 107) in dark). */
+  :where(.fbd-root button, .fbd-scope button, [data-glass-popup] button) {
+    appearance: none;
+    -webkit-appearance: none;
+    background-color: transparent;
+    background-image: none;
+  }
 }
 
 /* ------------------------------------------------------------------ shell */
@@ -183,12 +194,6 @@ body[data-ds-dark-theme] .fbd-scope .fbd-gbtn-primary:hover:not(:disabled),
 [data-appearance='dark'] .fbd-root .fbd-gbtn-primary:hover:not(:disabled),
 [data-appearance='dark'] .fbd-scope .fbd-gbtn-primary:hover:not(:disabled) {
   background-color: var(--fbd-btn-primary-bg-hover);
-}
-
-.fbd-gbtn > span {
-  display: inline-flex;
-  align-items: center;
-  line-height: 1;
 }
 
 .fbd-gbtn-label {
@@ -1274,49 +1279,6 @@ body[data-ds-dark-theme] .fbd-scope .fbd-gbtn-primary:hover:not(:disabled),
   margin-bottom: 12px;
 }
 
-.fbd-group-tabs .gtab {
-  border: 1px solid transparent;
-  background: transparent;
-  font-family: inherit;
-  cursor: pointer;
-  transition:
-    background 150ms ease,
-    color 150ms ease,
-    transform 140ms ease,
-    box-shadow 140ms ease;
-}
-
-.fbd-group-tabs .gtab:hover:not([aria-selected='true']) {
-  background: var(--fbd-glass-btn-hover);
-  color: var(--dsw-alias-label-primary);
-}
-
-.fbd-group-tabs .gtab:hover {
-  transform: translateY(-1px);
-}
-
-.fbd-group-tabs .gtab:active {
-  transform: translateY(0) scale(0.97);
-}
-
-.fbd-group-tabs .gtab[aria-selected='true'] {
-  border-color: var(--fbd-glass-btn-border);
-  background: var(--fbd-glass-panel-strong);
-  box-shadow:
-    0 4px 12px rgba(33, 60, 120, 0.1),
-    var(--fbd-glass-inset);
-  color: var(--dsw-alias-brand-primary);
-  font-weight: 600;
-}
-
-.fbd-group-tabs .gtab[aria-selected='true'] .cnt {
-  color: var(--dsw-alias-brand-primary);
-}
-
-.fbd-group-tabs .gtab.is-warn .cnt {
-  color: var(--fbd-fg-warn);
-}
-
 .fbd-pending-note {
   display: flex;
   align-items: center;
@@ -1902,50 +1864,6 @@ body[data-ds-dark-theme] .fbd-scope .fbd-gbtn-primary:hover:not(:disabled),
   margin-top: 3px;
 }
 
-.fbd-accept-box .accept-radio-group {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  margin-top: 10px;
-}
-
-.fbd-accept-choice {
-  display: flex;
-  align-items: flex-start;
-  gap: 9px;
-  padding: 10px 11px;
-  border: 1px solid var(--fbd-glass-btn-border);
-  border-radius: 11px;
-  background: var(--fbd-glass-input);
-  box-shadow: var(--fbd-glass-inset);
-  cursor: pointer;
-  transition:
-    background 150ms ease,
-    border-color 150ms ease;
-}
-
-.fbd-accept-choice:has(input:checked) {
-  border-color: var(--dsw-alias-brand-primary);
-  background: var(--fbd-brand-bg);
-}
-
-.fbd-accept-choice:hover:not(:has(input:checked)) {
-  border-color: color-mix(in srgb, var(--dsw-alias-brand-primary) 45%, var(--fbd-glass-btn-border));
-  background: color-mix(in srgb, var(--fbd-brand-bg) 55%, var(--fbd-glass-input));
-}
-
-.fbd-accept-choice:active {
-  transform: scale(0.995);
-}
-
-.fbd-accept-choice input[type='radio'] {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  opacity: 0;
-  pointer-events: none;
-}
-
 .fbd-radio-dot {
   width: 14px;
   height: 14px;
@@ -1957,77 +1875,6 @@ body[data-ds-dark-theme] .fbd-scope .fbd-gbtn-primary:hover:not(:disabled),
   display: inline-flex;
   align-items: center;
   justify-content: center;
-}
-
-.fbd-accept-choice input:checked + .fbd-radio-dot {
-  border-color: var(--dsw-alias-brand-primary);
-}
-
-.fbd-accept-choice input:checked + .fbd-radio-dot::after {
-  content: '';
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--dsw-alias-brand-primary);
-}
-
-.fbd-accept-choice input:focus-visible + .fbd-radio-dot {
-  outline: 2px solid var(--dsw-alias-brand-primary);
-  outline-offset: 2px;
-}
-
-.fbd-accept-choice > span:last-child {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  min-width: 0;
-}
-
-.fbd-accept-choice b {
-  font-size: 12px;
-  font-weight: 600;
-}
-
-.fbd-accept-choice .ac-desc {
-  font-size: 11px;
-  line-height: 1.5;
-  color: var(--dsw-alias-label-secondary);
-}
-
-.fbd-feedback-box {
-  margin-top: 10px;
-  padding-top: 10px;
-  border-top: 1px dashed var(--dsw-alias-border-l2);
-}
-
-.fbd-feedback-box label {
-  display: block;
-  margin-bottom: 5px;
-  font-size: 11px;
-  color: var(--dsw-alias-label-caption);
-}
-
-.fbd-feedback-box textarea {
-  width: 100%;
-  min-height: 72px;
-  padding: 9px 11px;
-  border: 1px solid var(--fbd-glass-btn-border);
-  border-radius: 12px;
-  background: var(--fbd-glass-input);
-  color: var(--dsw-alias-label-primary);
-  font-size: 12px;
-  line-height: 1.6;
-  resize: vertical;
-  box-shadow: none;
-}
-
-.fbd-feedback-box textarea::placeholder {
-  color: var(--dsw-alias-label-caption);
-  opacity: 0.82;
-}
-
-.fbd-feedback-box textarea:focus-visible {
-  border-color: var(--dsw-alias-brand-primary);
 }
 
 .fbd-accept-submit-row {
@@ -3501,11 +3348,11 @@ body[data-ds-dark-theme] .fbd-scope .fbd-gbtn-primary:hover:not(:disabled),
 }
 
 /* Once GlassLayer has drawn it clears the host's border and box-shadow with
-   !important. Draw the persistent open/hover halo as a sibling ring instead
-   of fighting the material with another !important. */
-.fbd-theme-trigger[aria-expanded='true']::after,
-.fbd-root .fbd-header-link:hover::after,
-.fbd-scope .fbd-header-link:hover::after {
+   !important. Draw the theme menu's persistent open halo as a sibling ring
+   instead of fighting the material with another !important. The GitHub / X icon
+   links deliberately get no hover ring: they keep the glass rim only, plus the
+   keyboard focus ring for accessibility. */
+.fbd-theme-trigger[aria-expanded='true']::after {
   content: '';
   position: absolute;
   inset: -4px;

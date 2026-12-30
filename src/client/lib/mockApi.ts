@@ -8,6 +8,7 @@ import {
   type CleanupResult,
   type CredentialKind,
   type DoctorLogResult,
+  type FeedbackAttachmentMeta,
   type ListBugsFilter,
   type ListRunsResult,
   type LoadRunsQuery,
@@ -31,6 +32,7 @@ import {
   type VerifyResult,
 } from '../types';
 import { bugGroupOf, describeTrigger } from './format';
+import { checkFeedbackFiles, kindOf, mediaTypeOf } from './feedbackAttachments';
 import { normalizeSelfCheckPrompt } from './selfCheckPrompt';
 import {
   createDemoSnapshot,
@@ -144,6 +146,28 @@ function nextFireFor(trigger: Pick<Trigger, 'mode' | 'preset' | 'expr' | 'enable
 
 function normalizeBranchError(branch: string): never {
   throw new BugDoctorApiError('branch_not_found', `远端分支 origin/${branch} 不存在，请先推送该分支或换一个分支。`);
+}
+
+function mockAttachmentMeta(files?: File[]): FeedbackAttachmentMeta[] {
+  if (!files || files.length === 0) return [];
+  const { accepted, error } = checkFeedbackFiles([], files);
+  if (error) {
+    if (error.code === 'empty') throw new BugDoctorApiError('attachment_invalid', '空文件不能作为附件。');
+    if (error.code === 'too_many')
+      throw new BugDoctorApiError('attachment_invalid', `最多添加 ${error.limit} 个附件。`);
+    if (error.code === 'too_large') {
+      throw new BugDoctorApiError('attachment_invalid', `单个附件不能超过 ${error.limitMb}MB：${error.name}`);
+    }
+    throw new BugDoctorApiError('attachment_invalid', `附件总大小不能超过 ${error.limitMb}MB`);
+  }
+  const stamp = Date.now().toString(36);
+  return accepted.map((file, index) => ({
+    id: `mock-${stamp}-${index}`,
+    name: file.name || `attachment-${index + 1}`,
+    mediaType: mediaTypeOf(file),
+    kind: kindOf(file),
+    size: file.size,
+  }));
 }
 
 /**
@@ -702,9 +726,12 @@ export class MockBugDoctorApi implements BugDoctorApi {
     };
   }
 
-  async reject(bugKey: string, feedback: string, selfCheckPrompt?: string): Promise<Bug> {
+  async reject(bugKey: string, feedback: string, selfCheckPrompt?: string, files?: File[]): Promise<Bug> {
     const trimmed = feedback.trim();
-    if (!trimmed) throw new BugDoctorApiError('invalid_feedback', '验收不通过时必须填写验收反馈。');
+    const attachments = mockAttachmentMeta(files);
+    if (!trimmed && attachments.length === 0) {
+      throw new BugDoctorApiError('invalid_feedback', '验收不通过时必须填写验收反馈或上传附件。');
+    }
     const bug = this.findBug(bugKey).bug;
     if (bug.acceptanceStatus === 'accepted') throw new BugDoctorApiError('conflict', '已通过的验收不能改为不通过。');
     const project = this.snapshot.projects.find((p) => p.id === bug.projectId);
@@ -717,6 +744,7 @@ export class MockBugDoctorApi implements BugDoctorApi {
     const wasAwaiting = bug.status === 'completed' && bug.acceptanceStatus === null;
     bug.acceptanceStatus = 'rejected';
     bug.acceptanceFeedback = trimmed;
+    bug.acceptanceAttachments = attachments;
     bug.rejectedAt = nowIso();
     bug.reworkCount += 1;
     bug.status = 'fixing';
@@ -725,7 +753,7 @@ export class MockBugDoctorApi implements BugDoctorApi {
       id: `${bug.bugId}-reject-${bug.phases.length}`,
       timeLabel: '现在',
       title: '验收不通过',
-      detail: `「${trimmed}」· 返工 ×${bug.reworkCount} · 立即复用当前 worktree 返工`,
+      detail: `${trimmed ? `「${trimmed}」` : '仅附件'}${attachments.length ? ` · 附件 ${attachments.length} 个` : ''} · 返工 ×${bug.reworkCount} · 立即复用当前 worktree 返工`,
       tone: 'bad',
     });
     if (wasAwaiting) {
@@ -743,9 +771,12 @@ export class MockBugDoctorApi implements BugDoctorApi {
     return clone(bug);
   }
 
-  async addSupplement(bugKey: string, note: string, selfCheckPrompt?: string): Promise<Bug> {
+  async addSupplement(bugKey: string, note: string, selfCheckPrompt?: string, files?: File[]): Promise<Bug> {
     const trimmed = note.trim();
-    if (!trimmed) throw new BugDoctorApiError('invalid_note', '补充说明不能为空。');
+    const attachments = mockAttachmentMeta(files);
+    if (!trimmed && attachments.length === 0) {
+      throw new BugDoctorApiError('invalid_note', '补充说明或附件至少填写一项。');
+    }
     const bug = this.findBug(bugKey).bug;
     if (bug.status !== 'not_completed' && bug.status !== 'interrupted') {
       throw new BugDoctorApiError('conflict', '只有无法修复或已中断的缺陷可以补充说明后重试。');
@@ -755,6 +786,7 @@ export class MockBugDoctorApi implements BugDoctorApi {
     const fallbackPrompt = previousPrompt || (project?.selfCheckPrompt ?? this.snapshot.settings.globalSelfCheckPrompt);
     bug.selfCheckPrompt = this.resolveBugSelfCheckPrompt(selfCheckPrompt, fallbackPrompt);
     bug.supplementNote = trimmed;
+    bug.supplementAttachments = attachments;
     bug.reworkCount += 1;
     bug.status = 'fixing';
     bug.reasonCode = null;
@@ -764,7 +796,7 @@ export class MockBugDoctorApi implements BugDoctorApi {
       id: `${bug.bugId}-supplement-${bug.phases.length}`,
       timeLabel: '现在',
       title: '补充说明后重试',
-      detail: `补充说明：${trimmed} · 复用原 worktree 与分支`,
+      detail: `${trimmed ? `补充说明：${trimmed}` : '仅附件'}${attachments.length ? ` · 附件 ${attachments.length} 个` : ''} · 复用原 worktree 与分支`,
       tone: 'ok',
     });
     const run = this.newManualRun(bug.requirementId, 'manual');

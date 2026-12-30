@@ -1,5 +1,5 @@
 import { RefreshCw, TriangleAlert } from 'lucide-react';
-import { AppearanceProvider, type AppearanceState } from './appearance';
+import { AppearanceProvider, useAppearance, useDocumentTheme, type AppearanceState } from './appearance';
 import { BugDrawer } from './components/BugDrawer';
 import { DialogHost } from './components/Dialogs';
 import { EmptyState, SkeletonPage } from './components/EmptyState';
@@ -43,10 +43,11 @@ export interface BugDoctorAppProps {
 function AppShell({ pickDirectory }: { pickDirectory?: PickDirectory }) {
   const { state, actions } = useApp();
   const { t } = useI18n();
+  const appearance = useAppearance();
   if (!state.snapshot) {
     if (state.streamError) {
       return (
-        <div className="fbd-root">
+        <div className="fbd-root" data-theme={appearance?.scheme} data-appearance={appearance?.scheme}>
           <div className="fbd-scroll">
             <main className="main">
               <div className="content">
@@ -106,6 +107,8 @@ function AppShell({ pickDirectory }: { pickDirectory?: PickDirectory }) {
       data-testid="bug-doctor-app"
       data-route-page={route.page}
       data-route-tab={route.page === 'project' ? route.tab : undefined}
+      data-theme={appearance?.scheme}
+      data-appearance={appearance?.scheme}
     >
       <div
         id="fbd-scroll"
@@ -190,6 +193,7 @@ export function BugDoctorApp({
   onLocaleChange,
   appearance,
 }: BugDoctorAppProps) {
+  useDocumentTheme(appearance);
   return (
     <AppearanceProvider value={appearance ?? null}>
       <I18nProvider locale={locale} translate={translate} onLocaleChange={onLocaleChange}>
