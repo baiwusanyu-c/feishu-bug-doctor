@@ -1,6 +1,6 @@
 import type { Bug, BugGroupKey, Snapshot, SnapshotFrame, Trigger } from '../types';
 import type { AppRoute } from '../lib/route';
-import { ALL_TIME_BUCKET, timeBucketOf } from '../lib/format';
+import { ALL_TIME_BUCKET, timeBucketOf, unboundRequirements } from '../lib/format';
 
 export type PendingRefreshStatus = 'idle' | 'loading' | 'done' | 'error';
 
@@ -298,9 +298,24 @@ export function appReducer(state: AppState, action: AppAction): AppState {
 
 /** Select the active requirement for a project (explicit choice → first requirement). */
 export function activeRequirementId(state: AppState, projectId: string): string | null {
+  const snapshot = state.snapshot;
+  if (!snapshot) return null;
   const explicit = state.selectedReqByProject[projectId];
-  if (explicit && state.snapshot?.requirements.some((r) => r.id === explicit)) return explicit;
-  return state.snapshot?.requirements.find((r) => r.projectId === projectId)?.id ?? null;
+  if (explicit) {
+    if (snapshot.requirements.some((r) => r.id === explicit && r.projectId === projectId)) return explicit;
+    // A historical requirement stays active only when the route points at it (run-history links
+    // and the board picker set reqId); a stale selection after unlinking falls back as before.
+    const routedHere =
+      state.route.page === 'project' &&
+      state.route.projectId === projectId &&
+      state.route.tab === 'board' &&
+      state.route.reqId === explicit;
+    const hasRun = snapshot.runs.some((run) => run.projectId === projectId && run.requirementId === explicit);
+    if (routedHere && hasRun) return explicit;
+  }
+  const bound = snapshot.requirements.find((r) => r.projectId === projectId);
+  if (bound) return bound.id;
+  return unboundRequirements(snapshot, projectId)[0]?.id ?? null;
 }
 
 /** Selected date-hour bucket for the board; missing means "all times". */

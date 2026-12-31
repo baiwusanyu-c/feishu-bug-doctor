@@ -36,8 +36,10 @@ import {
   describeTrigger,
   formatShortDate,
   formatSyncTime,
+  isRequirementBound,
   latestRunForRequirement,
   platformShort,
+  resolveRequirement,
   runSummaryTitle,
   timeBucketOf,
 } from '../lib/format';
@@ -245,7 +247,9 @@ export function useAppController(api: BugDoctorApi, options: UseAppControllerOpt
       opts?: { runKey?: string | null; group?: AppState['group']; bugKey?: string },
     ): void => {
       const snap = stateRef.current.snapshot;
-      const req = snap?.requirements.find((r) => r.id === reqId);
+      // Unlinked requirements still keep their runs/bugs; resolve them from history so run-history
+      // links open a readable board instead of silently doing nothing.
+      const req = resolveRequirement(snap, reqId);
       if (!req) return;
       const route: AppRoute = {
         page: 'project',
@@ -393,7 +397,7 @@ export function useAppController(api: BugDoctorApi, options: UseAppControllerOpt
       },
       selectRequirement: (reqId) => {
         const snap = stateRef.current.snapshot;
-        const req = snap?.requirements.find((r) => r.id === reqId);
+        const req = resolveRequirement(snap, reqId);
         if (!req) return;
         dispatch({ type: 'select-requirement', projectId: req.projectId, reqId });
       },
@@ -1063,15 +1067,17 @@ export function useAppController(api: BugDoctorApi, options: UseAppControllerOpt
     state.route.page === 'project' && state.route.tab === 'board'
       ? activeRequirementId(state, state.route.projectId)
       : null;
+  // Only bound requirements can be pulled from Feishu; historical ones are read-only.
+  const boundReqId = activeReqId && isRequirementBound(state.snapshot, activeReqId) ? activeReqId : null;
   const requirementsProjectId =
     state.route.page === 'project' && state.route.tab === 'requirements' ? state.route.projectId : null;
   const hasSnapshot = state.snapshot !== null;
   useEffect(() => {
-    if (!activeReqId || !hasSnapshot) return;
+    if (!boundReqId || !hasSnapshot) return;
     const current = actionsRef.current;
     if (!current) return;
-    void current.refreshPending(activeReqId);
-  }, [activeReqId, hasSnapshot]);
+    void current.refreshPending(boundReqId);
+  }, [boundReqId, hasSnapshot]);
 
   // Keep the development-branch picker in sync with origin while the requirements page is open:
   // refresh on entry, on window focus/visibility, and periodically. The action dedupes in-flight

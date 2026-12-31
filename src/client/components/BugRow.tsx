@@ -24,6 +24,7 @@ import {
   cn,
   formatShortDate,
   isBugTitleStruck,
+  isRequirementBound,
   skipRuleDescription,
 } from '../lib/format';
 
@@ -220,6 +221,9 @@ export function BugRow({ bug, group: forcedGroup }: BugRowProps) {
         : null;
   const busy = busyKey ? Boolean(state.busy[busyKey]) : false;
   const open = (): void => actions.openBug(bug.bugKey);
+  // Bugs of an unlinked requirement stay readable, but every action except stopping a live fix
+  // would fail on the Host (it requires the requirement), so the row becomes view-only.
+  const readOnly = !isRequirementBound(state.snapshot, bug.requirementId);
   const reworkChip = bug.reworkCount > 0 && group !== 'ignored' && group !== 'pending';
   return (
     <article
@@ -255,158 +259,181 @@ export function BugRow({ bug, group: forcedGroup }: BugRowProps) {
       </div>
 
       <div className="bug-actions fbd-bug-actions" onClick={(event) => event.stopPropagation()}>
-        {group === 'pending' && (
-          <>
-            <ActionButton
-              tone="primary"
-              size="sm"
-              icon={<Play size={13} />}
-              loading={busy}
-              onClick={() => actions.requestManualFix(bug.bugKey)}
-              data-testid={`start-fix-${bug.bugId}`}
-            >
-              {t('立即诊治')}
-            </ActionButton>
-            <TextButton
-              onClick={() => {
-                void actions.setIgnore(bug.bugKey, true);
-              }}
-              disabled={Boolean(state.busy[`ignore:${bug.bugKey}`])}
-            >
-              {t('忽略')}
-            </TextButton>
-          </>
-        )}
-
-        {group === 'fixing' && bug.status === 'interrupted' && (
-          <ActionButton
-            tone="primary"
-            size="sm"
-            icon={<RotateCcw size={13} />}
-            loading={Boolean(state.busy[`supplement:${bug.bugKey}`])}
-            onClick={() =>
-              void actions.requestContinueFix(
-                bug.bugKey,
-                bug.supplementNote?.trim() || bug.acceptanceFeedback?.trim() || '继续完成被中断的修复',
-              )
-            }
-            data-testid={`continue-${bug.bugId}`}
-          >
-            {t('继续修复')}
-          </ActionButton>
-        )}
-
-        {group === 'fixing' && bug.status !== 'interrupted' && (
-          <>
-            <ActionButton
-              tone="clear"
-              size="sm"
-              onClick={() => actions.requestAbort(bug.bugKey)}
-              data-testid={`abort-${bug.bugId}`}
-            >
-              {t('终止')}
-            </ActionButton>
-            {bug.statusDetail && <span className="caption fbd-fix-caption">{t('不定进度')}</span>}
-          </>
-        )}
-
-        {group === 'acceptance' && (
-          <>
-            <ActionButton
-              tone="primary"
-              size="sm"
-              icon={<ChevronRight size={13} />}
-              iconPosition="end"
-              onClick={open}
-              data-testid={`go-accept-${bug.bugId}`}
-            >
-              {t('去验收')}
-            </ActionButton>
-            <TextButton
-              onClick={() => {
-                void actions.setIgnore(bug.bugKey, true);
-              }}
-              disabled={Boolean(state.busy[`ignore:${bug.bugKey}`])}
-            >
-              {t('忽略')}
-            </TextButton>
-          </>
-        )}
-
-        {group === 'accepted' && (
-          <>
-            {bug.feishuState?.failed && (
+        {group === 'pending' &&
+          (readOnly ? (
+            <TextButton onClick={open}>{t('查看 →')}</TextButton>
+          ) : (
+            <>
               <ActionButton
-                tone="clear"
+                tone="primary"
                 size="sm"
-                icon={<RotateCcw size={13} />}
+                icon={<Play size={13} />}
                 loading={busy}
-                onClick={() => actions.retryTransition(bug.bugKey)}
-                data-testid={`retry-transition-${bug.bugId}`}
+                onClick={() => actions.requestManualFix(bug.bugKey)}
+                data-testid={`start-fix-${bug.bugId}`}
               >
-                {t('重试流转')}
+                {t('立即诊治')}
               </ActionButton>
-            )}
-            {bug.worktree && (
-              <ActionButton
-                tone="clear"
-                size="sm"
-                onClick={() => actions.requestCleanup(bug.bugKey)}
-                data-testid={`cleanup-${bug.bugId}`}
+              <TextButton
+                onClick={() => {
+                  void actions.setIgnore(bug.bugKey, true);
+                }}
+                disabled={Boolean(state.busy[`ignore:${bug.bugKey}`])}
               >
-                {t('清理 worktree…')}
-              </ActionButton>
-            )}
-            {!bug.feishuState?.failed && <TextButton onClick={open}>{t('查看 →')}</TextButton>}
-          </>
-        )}
+                {t('忽略')}
+              </TextButton>
+            </>
+          ))}
 
-        {group === 'unfixable' && (
-          <>
+        {group === 'fixing' &&
+          bug.status === 'interrupted' &&
+          (readOnly ? (
+            <TextButton onClick={open}>{t('查看 →')}</TextButton>
+          ) : (
             <ActionButton
               tone="primary"
               size="sm"
-              icon={<MessageSquare size={13} />}
-              onClick={open}
-              data-testid={`supplement-${bug.bugId}`}
-            >
-              {t('补充说明…')}
-            </ActionButton>
-            <ActionButton
-              tone="clear"
-              size="sm"
-              loading={busy}
-              onClick={() => actions.requestManualFix(bug.bugKey)}
-              data-testid={`retry-fix-${bug.bugId}`}
-            >
-              {t('重试')}
-            </ActionButton>
-            <TextButton
-              onClick={() => {
-                void actions.setIgnore(bug.bugKey, true);
-              }}
-              disabled={Boolean(state.busy[`ignore:${bug.bugKey}`])}
-            >
-              {t('忽略')}
-            </TextButton>
-          </>
-        )}
-
-        {group === 'ignored' && (
-          <span className="fbd-switch-only">
-            <Switch
-              label={
-                bug.ignored ? t('取消忽略：{title}', { title: bug.title }) : t('忽略：{title}', { title: bug.title })
+              icon={<RotateCcw size={13} />}
+              loading={Boolean(state.busy[`supplement:${bug.bugKey}`])}
+              onClick={() =>
+                void actions.requestContinueFix(
+                  bug.bugKey,
+                  bug.supplementNote?.trim() || bug.acceptanceFeedback?.trim() || '继续完成被中断的修复',
+                )
               }
-              size="sm"
-              checked={bug.ignored}
-              disabled={Boolean(state.busy[`ignore:${bug.bugKey}`])}
-              onChange={(next) => {
-                void actions.setIgnore(bug.bugKey, next);
-              }}
-            />
-          </span>
-        )}
+              data-testid={`continue-${bug.bugId}`}
+            >
+              {t('继续修复')}
+            </ActionButton>
+          ))}
+
+        {group === 'fixing' &&
+          bug.status !== 'interrupted' &&
+          (readOnly ? (
+            <TextButton onClick={open}>{t('查看 →')}</TextButton>
+          ) : (
+            <>
+              <ActionButton
+                tone="clear"
+                size="sm"
+                onClick={() => actions.requestAbort(bug.bugKey)}
+                data-testid={`abort-${bug.bugId}`}
+              >
+                {t('终止')}
+              </ActionButton>
+              {bug.statusDetail && <span className="caption fbd-fix-caption">{t('不定进度')}</span>}
+            </>
+          ))}
+
+        {group === 'acceptance' &&
+          (readOnly ? (
+            <TextButton onClick={open}>{t('查看 →')}</TextButton>
+          ) : (
+            <>
+              <ActionButton
+                tone="primary"
+                size="sm"
+                icon={<ChevronRight size={13} />}
+                iconPosition="end"
+                onClick={open}
+                data-testid={`go-accept-${bug.bugId}`}
+              >
+                {t('去验收')}
+              </ActionButton>
+              <TextButton
+                onClick={() => {
+                  void actions.setIgnore(bug.bugKey, true);
+                }}
+                disabled={Boolean(state.busy[`ignore:${bug.bugKey}`])}
+              >
+                {t('忽略')}
+              </TextButton>
+            </>
+          ))}
+
+        {group === 'accepted' &&
+          (readOnly ? (
+            <TextButton onClick={open}>{t('查看 →')}</TextButton>
+          ) : (
+            <>
+              {bug.feishuState?.failed && (
+                <ActionButton
+                  tone="clear"
+                  size="sm"
+                  icon={<RotateCcw size={13} />}
+                  loading={busy}
+                  onClick={() => actions.retryTransition(bug.bugKey)}
+                  data-testid={`retry-transition-${bug.bugId}`}
+                >
+                  {t('重试流转')}
+                </ActionButton>
+              )}
+              {bug.worktree && (
+                <ActionButton
+                  tone="clear"
+                  size="sm"
+                  onClick={() => actions.requestCleanup(bug.bugKey)}
+                  data-testid={`cleanup-${bug.bugId}`}
+                >
+                  {t('清理 worktree…')}
+                </ActionButton>
+              )}
+              {!bug.feishuState?.failed && <TextButton onClick={open}>{t('查看 →')}</TextButton>}
+            </>
+          ))}
+
+        {group === 'unfixable' &&
+          (readOnly ? (
+            <TextButton onClick={open}>{t('查看 →')}</TextButton>
+          ) : (
+            <>
+              <ActionButton
+                tone="primary"
+                size="sm"
+                icon={<MessageSquare size={13} />}
+                onClick={open}
+                data-testid={`supplement-${bug.bugId}`}
+              >
+                {t('补充说明…')}
+              </ActionButton>
+              <ActionButton
+                tone="clear"
+                size="sm"
+                loading={busy}
+                onClick={() => actions.requestManualFix(bug.bugKey)}
+                data-testid={`retry-fix-${bug.bugId}`}
+              >
+                {t('重试')}
+              </ActionButton>
+              <TextButton
+                onClick={() => {
+                  void actions.setIgnore(bug.bugKey, true);
+                }}
+                disabled={Boolean(state.busy[`ignore:${bug.bugKey}`])}
+              >
+                {t('忽略')}
+              </TextButton>
+            </>
+          ))}
+
+        {group === 'ignored' &&
+          (readOnly ? (
+            <TextButton onClick={open}>{t('查看 →')}</TextButton>
+          ) : (
+            <span className="fbd-switch-only">
+              <Switch
+                label={
+                  bug.ignored ? t('取消忽略：{title}', { title: bug.title }) : t('忽略：{title}', { title: bug.title })
+                }
+                size="sm"
+                checked={bug.ignored}
+                disabled={Boolean(state.busy[`ignore:${bug.bugKey}`])}
+                onChange={(next) => {
+                  void actions.setIgnore(bug.bugKey, next);
+                }}
+              />
+            </span>
+          ))}
       </div>
     </article>
   );

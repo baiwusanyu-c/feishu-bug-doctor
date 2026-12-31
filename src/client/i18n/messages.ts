@@ -403,6 +403,17 @@ export const en = {
   '来自 {date} 轮次': 'From the {date} run',
   交付物: 'Deliverables',
   需求已解绑: 'Requirement unlinked',
+  已解绑: 'Unlinked',
+  '需求已解绑 · 仅可查看历史轮次与日志': 'Requirement unlinked · run history and logs are read-only',
+  '解绑后不再拉取新缺陷，也不会再触发调度；已产生的轮次、缺陷与日志仍保留。重新绑定该需求后可继续拉取与验收。':
+    'Unlinking stops new bugs and schedules. Existing runs, bugs and logs are kept. Re-link the requirement to pull and review again.',
+  '去重新绑定 →': 'Re-link requirement →',
+  '需求已解绑：历史时间线与日志仍可查看；验收、忽略、补充说明等操作需重新绑定需求后再进行。':
+    'Requirement unlinked: the timeline and logs remain readable. Re-link it to accept, ignore, or add notes.',
+  '需求已解绑，仅可查看历史记录；重新绑定后可继续修复。':
+    'Requirement unlinked; history is read-only. Re-link it to continue fixing.',
+  '需求已解绑，仅可查看历史记录；重新绑定后可继续处理。':
+    'Requirement unlinked; history is read-only. Re-link it to continue.',
   '← MR/PR 目标': '← MR/PR target',
   尚未确定: 'Not set',
   worktree: 'worktree',

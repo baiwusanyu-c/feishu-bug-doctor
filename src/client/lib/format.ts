@@ -1,4 +1,14 @@
-import type { Bug, BugGroupKey, ChipTone, RunCounts, RunSummary, RunTrigger, Snapshot, Trigger } from '../types';
+import type {
+  Bug,
+  BugGroupKey,
+  ChipTone,
+  Requirement,
+  RunCounts,
+  RunSummary,
+  RunTrigger,
+  Snapshot,
+  Trigger,
+} from '../types';
 import { createPluralTranslator, createTranslator, type UiLocale } from '../i18n';
 import type { MessageKey } from '../i18n/messages';
 
@@ -600,6 +610,70 @@ export function runsForRequirement(
   return snapshot.runs
     .filter((r) => r.requirementId === reqId)
     .sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt));
+}
+
+/** True while the requirement is still bound to a project in the current snapshot. */
+export function isRequirementBound(snapshot: Snapshot | null | undefined, reqId: string | null | undefined): boolean {
+  if (!snapshot || !reqId) return false;
+  return snapshot.requirements.some((req) => req.id === reqId);
+}
+
+function workItemIdFromRun(run: RunSummary): string {
+  const fromId = /^req-(\d+)$/.exec(run.requirementId);
+  if (fromId) return fromId[1] ?? '';
+  const fromLog = /_id_(\d+)/.exec(run.logDir ?? '');
+  return fromLog?.[1] ?? '';
+}
+
+/** Build a requirement-shaped view from the latest run when the original was unlinked. */
+function requirementFromRun(run: RunSummary): Requirement {
+  const workItemId = workItemIdFromRun(run);
+  return {
+    id: run.requirementId,
+    projectId: run.projectId,
+    projectKey: '',
+    workItemId,
+    title: run.requirementTitle?.trim() || (workItemId ? `#${workItemId}` : run.requirementId),
+    url: '',
+    status: '',
+    developmentBranch: run.developmentBranch,
+    linkedWorkItemCount: 0,
+    pendingDefectCount: 0,
+    createdAt: run.startedAt,
+    updatedAt: run.startedAt,
+  };
+}
+
+/**
+ * Requirements that are no longer bound but still have runs in this project. Their history stays
+ * readable after unlinking; the returned order is newest run first.
+ */
+export function unboundRequirements(snapshot: Snapshot | null | undefined, projectId: string): Requirement[] {
+  if (!snapshot) return [];
+  const bound = new Set(snapshot.requirements.map((req) => req.id));
+  const latestByReq = new Map<string, RunSummary>();
+  for (const run of snapshot.runs) {
+    if (run.projectId !== projectId || bound.has(run.requirementId)) continue;
+    const current = latestByReq.get(run.requirementId);
+    if (!current || Date.parse(run.startedAt) > Date.parse(current.startedAt)) {
+      latestByReq.set(run.requirementId, run);
+    }
+  }
+  return [...latestByReq.values()]
+    .map(requirementFromRun)
+    .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
+}
+
+/** Resolve a bound requirement, falling back to run history when it was unlinked. */
+export function resolveRequirement(
+  snapshot: Snapshot | null | undefined,
+  reqId: string | null | undefined,
+): Requirement | null {
+  if (!snapshot || !reqId) return null;
+  const bound = snapshot.requirements.find((req) => req.id === reqId);
+  if (bound) return bound;
+  const latest = latestRunForRequirement(snapshot, reqId);
+  return latest ? requirementFromRun(latest) : null;
 }
 
 export const ALL_TIME_BUCKET = 'all';

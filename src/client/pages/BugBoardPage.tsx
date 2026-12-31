@@ -36,12 +36,15 @@ import {
   formatShortDate,
   formatSyncTime,
   groupCounts,
+  isRequirementBound,
   platformShort,
+  resolveRequirement,
   runSummaryTitle,
   runsForRequirement,
   timeBucketLabel,
   timeBucketsForRuns,
   timeBucketOf,
+  unboundRequirements,
 } from '../lib/format';
 
 const GROUP_EMPTY: Record<BugGroupKey, { title: MessageKey; description: MessageKey }> = {
@@ -282,15 +285,19 @@ export function BugBoardPage({ projectId }: { projectId: string }) {
   const project = snapshot.projects.find((p) => p.id === projectId);
   if (!project) return null;
   const requirements = snapshot.requirements.filter((r) => r.projectId === project.id);
+  const historical = unboundRequirements(snapshot, project.id);
   const reqId = activeRequirementId(state, project.id);
-  const requirement = requirements.find((r) => r.id === reqId) ?? null;
+  const resolved = resolveRequirement(snapshot, reqId);
+  const requirement = resolved && resolved.projectId === project.id ? resolved : null;
+  const readOnly = Boolean(requirement && !isRequirementBound(snapshot, requirement.id));
   const allRuns = runsForRequirement(snapshot, reqId);
   const bucket = activeTimeBucket(state, reqId);
   const timeBuckets = timeBucketsForRuns(allRuns);
   const bucketRuns = bucket === ALL_TIME_BUCKET ? allRuns : allRuns.filter((r) => timeBucketOf(r.startedAt) === bucket);
   const runScope = bucket === ALL_TIME_BUCKET ? null : new Set(bucketRuns.map((r) => r.runKey));
   const run = bucket !== ALL_TIME_BUCKET && bucketRuns.length === 1 ? bucketRuns[0] : null;
-  const group = state.group;
+  // The pending pool is deleted on unlinking, so a historical requirement never has one.
+  const group = readOnly && state.group === 'pending' ? 'acceptance' : state.group;
   const counts = groupCounts(snapshot, reqId, runScope);
   const pendingPool = reqId ? (snapshot.pendingPool[reqId] ?? []) : [];
 
@@ -335,13 +342,14 @@ export function BugBoardPage({ projectId }: { projectId: string }) {
                 {t('开发主分支')} {requirement.developmentBranch}
               </Chip>
             )}
+            {readOnly && <Chip tone="neutral">{t('已解绑')}</Chip>}
           </>
         }
       />
 
       <ProjectTabs project={project} snapshot={snapshot} active="board" />
 
-      {requirements.length === 0 || !requirement ? (
+      {!requirement ? (
         <EmptyState
           icon={<GitBranch size={19} aria-hidden />}
           title={t('还没有关联需求')}
@@ -356,15 +364,44 @@ export function BugBoardPage({ projectId }: { projectId: string }) {
         />
       ) : (
         <>
+          {readOnly && (
+            <div className="fbd-warn-banner" role="status" data-testid="unbound-requirement-banner">
+              <TriangleAlert size={16} aria-hidden />
+              <div className="fbd-banner-text">
+                <strong>{t('需求已解绑 · 仅可查看历史轮次与日志')}</strong>
+                <div>
+                  {t(
+                    '解绑后不再拉取新缺陷，也不会再触发调度；已产生的轮次、缺陷与日志仍保留。重新绑定该需求后可继续拉取与验收。',
+                  )}{' '}
+                  <button
+                    type="button"
+                    className="link fbd-plain-btn"
+                    onClick={() => actions.openProjectTab(project.id, 'requirements')}
+                  >
+                    {t('去重新绑定 →')}
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
           <div className="pickbar fbd-pickbar">
             <div className="fbd-status-select fbd-pick-select fbd-pick-select--wide" data-testid="requirement-picker">
               <GlassSelect
                 label={t('切换需求')}
                 value={requirement.id}
-                options={requirements.map((item) => ({
-                  value: item.id,
-                  label: PickOptionLabel(t('需求'), `#${item.workItemId} · ${item.title}`),
-                }))}
+                options={[
+                  ...requirements.map((item) => ({
+                    value: item.id,
+                    label: PickOptionLabel(t('需求'), `#${item.workItemId} · ${item.title}`),
+                  })),
+                  ...historical.map((item) => ({
+                    value: item.id,
+                    label: PickOptionLabel(
+                      t('需求'),
+                      `${item.workItemId ? `#${item.workItemId} · ` : ''}${item.title} · ${t('已解绑')}`,
+                    ),
+                  })),
+                ]}
                 onValueChange={(value) => {
                   if (value) actions.selectRequirement(value);
                 }}
@@ -505,7 +542,7 @@ export function BugBoardPage({ projectId }: { projectId: string }) {
                 value={group}
                 onValueChange={(next) => actions.setGroup(next)}
                 className="fbd-group-tabs-control"
-                options={BUG_GROUPS.map((item) => ({
+                options={BUG_GROUPS.filter((item) => !readOnly || item.key !== 'pending').map((item) => ({
                   value: item.key,
                   label: (
                     <span className={`fbd-group-tab-label${item.warn ? ' is-warn' : ''}`}>
@@ -516,7 +553,7 @@ export function BugBoardPage({ projectId }: { projectId: string }) {
               />
             </div>
             <div className="fbd-search-row">
-              {cleanableAccepted.length > 0 && (
+              {!readOnly && cleanableAccepted.length > 0 && (
                 <ActionButton
                   tone="clear"
                   size="sm"

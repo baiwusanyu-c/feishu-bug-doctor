@@ -63,6 +63,7 @@ function ProjectCard({ project, snapshot }: { project: Project; snapshot: Snapsh
   const firstReq = snapshot.requirements.find((r) => r.projectId === project.id) ?? null;
   const boardAction = (): void => {
     if (firstReq) actions.openBoard(firstReq.id);
+    else if (latestRun) actions.openRun(latestRun);
     else actions.openProjectTab(project.id, 'requirements');
   };
   return (

@@ -22,7 +22,7 @@ import { useApp } from '../state/AppContext';
 import { useI18n } from '../i18n';
 import { findBugInState } from '../state/appReducer';
 import type { Bug } from '../types';
-import { bugChip, bugGroupOf, formatShortDate, platformShort } from '../lib/format';
+import { bugChip, bugGroupOf, formatShortDate, isRequirementBound, platformShort } from '../lib/format';
 
 function Missing({ children = '—' }: { children?: ReactNode }) {
   return <span className="caption">{children}</span>;
@@ -32,7 +32,7 @@ function CodeValue({ children }: { children: ReactNode }) {
   return <span className="code fbd-code">{children}</span>;
 }
 
-function ProgressPanel({ bug, onAbort }: { bug: Bug; onAbort: () => void }) {
+function ProgressPanel({ bug, onAbort, readOnly }: { bug: Bug; onAbort: () => void; readOnly: boolean }) {
   const { t } = useI18n();
   return (
     <section className="accept-box fbd-accept-box" aria-label={t('诊治进行中')}>
@@ -52,17 +52,21 @@ function ProgressPanel({ bug, onAbort }: { bug: Bug; onAbort: () => void }) {
           <div className="fbd-progress-fill" />
         </div>
       </div>
-      <div className="fbd-accept-submit-row">
-        <ActionButton tone="clear" size="sm" onClick={onAbort} data-testid="drawer-abort">
-          {t('终止本次诊治')}
-        </ActionButton>
-        <span className="caption">{t('终止后该 bug 标为「中断」，可稍后补充说明再试。')}</span>
-      </div>
+      {readOnly ? (
+        <span className="caption">{t('需求已解绑，仅可查看历史记录；重新绑定后可继续处理。')}</span>
+      ) : (
+        <div className="fbd-accept-submit-row">
+          <ActionButton tone="clear" size="sm" onClick={onAbort} data-testid="drawer-abort">
+            {t('终止本次诊治')}
+          </ActionButton>
+          <span className="caption">{t('终止后该 bug 标为「中断」，可稍后补充说明再试。')}</span>
+        </div>
+      )}
     </section>
   );
 }
 
-function AcceptedPanel({ bug }: { bug: Bug }) {
+function AcceptedPanel({ bug, readOnly }: { bug: Bug; readOnly: boolean }) {
   const { state, actions } = useApp();
   const { t, locale } = useI18n();
   const busy = Boolean(state.busy[`accept:${bug.bugKey}`]);
@@ -88,7 +92,7 @@ function AcceptedPanel({ bug }: { bug: Bug }) {
           {failed ? t('待重试') : t('已通过')}
         </Chip>
       </div>
-      {failed && (
+      {failed && !readOnly && (
         <div className="fbd-accept-submit-row">
           <ActionButton
             tone="clear"
@@ -114,7 +118,7 @@ function AcceptedPanel({ bug }: { bug: Bug }) {
   );
 }
 
-function IgnoredPanel({ bug }: { bug: Bug }) {
+function IgnoredPanel({ bug, readOnly }: { bug: Bug; readOnly: boolean }) {
   const { actions } = useApp();
   const { t } = useI18n();
   const isSkipped = bug.status === 'skipped_by_matrix';
@@ -138,7 +142,7 @@ function IgnoredPanel({ bug }: { bug: Bug }) {
           {isSkipped ? t('已跳过') : t('已忽略')}
         </Chip>
       </div>
-      {!isSkipped && (
+      {!isSkipped && !readOnly && (
         <div className="fbd-accept-submit-row">
           <ActionButton
             tone="clear"
@@ -185,6 +189,7 @@ export function BugDrawer() {
   const interrupted = bug.status === 'interrupted';
   const run = snapshot.runs.find((r) => r.runKey === bug.runKey) ?? null;
   const requirement = snapshot.requirements.find((r) => r.id === bug.requirementId) ?? null;
+  const readOnly = !isRequirementBound(snapshot, bug.requirementId);
   const chip = bugChip(bug, locale);
   const logPath = run
     ? `${run.logDir}${group === 'unfixable' || bug.status === 'not_completed' ? 'not-completed' : 'completed'}/bug_id_${bug.bugId}.json`
@@ -256,24 +261,26 @@ export function BugDrawer() {
                 })}
               </span>
             )}
-            <span className="fbd-drawer-ignore">
-              {t('忽略')}
-              <span className="fbd-switch-only">
-                <Switch
-                  label={
-                    bug.ignored
-                      ? t('取消忽略：{title}', { title: bug.title })
-                      : t('忽略：{title}', { title: bug.title })
-                  }
-                  size="sm"
-                  checked={bug.ignored}
-                  disabled={group === 'accepted' || ignoredBusy}
-                  onChange={(next) => {
-                    void actions.setIgnore(bug.bugKey, next);
-                  }}
-                />
+            {!readOnly && (
+              <span className="fbd-drawer-ignore">
+                {t('忽略')}
+                <span className="fbd-switch-only">
+                  <Switch
+                    label={
+                      bug.ignored
+                        ? t('取消忽略：{title}', { title: bug.title })
+                        : t('忽略：{title}', { title: bug.title })
+                    }
+                    size="sm"
+                    checked={bug.ignored}
+                    disabled={group === 'accepted' || ignoredBusy}
+                    onChange={(next) => {
+                      void actions.setIgnore(bug.bugKey, next);
+                    }}
+                  />
+                </span>
               </span>
-            </span>
+            )}
           </div>
           <div id="fbd-drawer-summary" className="sr-only">
             {chip.label}
@@ -283,6 +290,14 @@ export function BugDrawer() {
         </div>
 
         <div className="drawer-body fbd-drawer-body">
+          {readOnly && (
+            <div className="fbd-warn-banner" role="status" data-testid="drawer-unbound-notice">
+              <TriangleAlert size={14} aria-hidden />
+              <span>
+                {t('需求已解绑：历史时间线与日志仍可查看；验收、忽略、补充说明等操作需重新绑定需求后再进行。')}
+              </span>
+            </div>
+          )}
           <section className="dsec">
             <h4>{t('交付物')}</h4>
             <dl className="kv-grid">
@@ -396,14 +411,14 @@ export function BugDrawer() {
             <PhaseTimeline phases={bug.phases} onOpenLog={openLog} />
           </section>
 
-          {group === 'acceptance' && (
+          {group === 'acceptance' && !readOnly && (
             <AcceptForm
               key={bug.bugKey}
               onAccept={() => actions.acceptBug(bug.bugKey)}
               onReject={(feedback, files) => actions.requestRework(bug.bugKey, feedback, files)}
             />
           )}
-          {group === 'unfixable' && (
+          {group === 'unfixable' && !readOnly && (
             <SupplementForm
               key={bug.bugKey}
               initialNote={bug.supplementNote ?? ''}
@@ -421,31 +436,35 @@ export function BugDrawer() {
                   {t('中断')}
                 </Chip>
               </div>
-              <div className="accept-submit-row fbd-accept-submit-row">
-                <ActionButton
-                  tone="primary"
-                  size="sm"
-                  icon={<RotateCcw size={13} aria-hidden />}
-                  onClick={() => {
-                    void actions.requestContinueFix(
-                      bug.bugKey,
-                      bug.supplementNote?.trim() || bug.acceptanceFeedback?.trim() || '继续完成被中断的修复',
-                    );
-                  }}
-                  data-testid="continue-fix"
-                >
-                  {t('继续修复')}
-                </ActionButton>
-                <span className="caption">{t('沿用原 worktree 与分支；已产生的提交保留。')}</span>
-              </div>
+              {readOnly ? (
+                <span className="caption">{t('需求已解绑，仅可查看历史记录；重新绑定后可继续修复。')}</span>
+              ) : (
+                <div className="accept-submit-row fbd-accept-submit-row">
+                  <ActionButton
+                    tone="primary"
+                    size="sm"
+                    icon={<RotateCcw size={13} aria-hidden />}
+                    onClick={() => {
+                      void actions.requestContinueFix(
+                        bug.bugKey,
+                        bug.supplementNote?.trim() || bug.acceptanceFeedback?.trim() || '继续完成被中断的修复',
+                      );
+                    }}
+                    data-testid="continue-fix"
+                  >
+                    {t('继续修复')}
+                  </ActionButton>
+                  <span className="caption">{t('沿用原 worktree 与分支；已产生的提交保留。')}</span>
+                </div>
+              )}
             </section>
           )}
           {group === 'fixing' && !interrupted && (
-            <ProgressPanel bug={bug} onAbort={() => actions.requestAbort(bug.bugKey)} />
+            <ProgressPanel bug={bug} onAbort={() => actions.requestAbort(bug.bugKey)} readOnly={readOnly} />
           )}
-          {group === 'accepted' && <AcceptedPanel bug={bug} />}
-          {group === 'ignored' && <IgnoredPanel bug={bug} />}
-          {group === 'pending' && (
+          {group === 'accepted' && <AcceptedPanel bug={bug} readOnly={readOnly} />}
+          {group === 'ignored' && <IgnoredPanel bug={bug} readOnly={readOnly} />}
+          {group === 'pending' && !readOnly && (
             <section className="accept-box fbd-accept-box fbd-accept-box-muted" aria-label={t('待修复')}>
               <div className="ab-head">
                 <div>
@@ -463,7 +482,7 @@ export function BugDrawer() {
             </section>
           )}
 
-          {bug.worktree && (
+          {bug.worktree && !readOnly && (
             <div className="danger-zone fbd-danger-zone">
               <span>
                 {group === 'accepted'

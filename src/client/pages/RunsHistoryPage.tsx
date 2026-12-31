@@ -153,7 +153,7 @@ export function RunsHistoryPage({ projectId }: { projectId: string }) {
                 .filter((run, index, list) => list.findIndex((r) => r.requirementId === run.requirementId) === index)
                 .map((run) => ({
                   value: run.requirementId,
-                  label: PickOptionLabel(t('需求'), run.requirementTitle ?? run.requirementId),
+                  label: PickOptionLabel(t('需求'), `${run.requirementTitle ?? run.requirementId} · ${t('已解绑')}`),
                 })),
             ]}
             onValueChange={(value) => {
@@ -228,6 +228,12 @@ export function RunsHistoryPage({ projectId }: { projectId: string }) {
                       </td>
                       <td className="t-req">
                         <span className="fbd-req-num">#{workItemId}</span> · {requirementTitle}
+                        {!req && (
+                          <>
+                            {' '}
+                            <Chip tone="neutral">{t('已解绑')}</Chip>
+                          </>
+                        )}
                       </td>
                       <td className="t-nums num-ok">{run.counts.fixed}</td>
                       <td className="t-nums num-bad">{run.counts.notCompleted}</td>

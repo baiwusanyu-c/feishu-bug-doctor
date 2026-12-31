@@ -1,5 +1,5 @@
 import { expect, test, type Locator } from '@playwright/test';
-import { DEMO_ROUTES, gotoApp, waitForGlassReady } from './helpers';
+import { clickProjectTab, DEMO_ROUTES, gotoApp, waitForGlassReady } from './helpers';
 
 test.describe('P5 · 运行历史', () => {
   test('renders five runs, filters by trigger / requirement / search, and shows the gate failure', async ({ page }) => {
@@ -57,6 +57,25 @@ test.describe('P5 · 运行历史', () => {
     await expect(page.getByRole('heading', { name: '缺陷工作台', level: 1 })).toBeVisible();
     await expect(page.getByRole('radio', { name: /待验收/ })).toHaveAttribute('aria-checked', 'true');
     await expect(page.getByTestId('time-picker')).toContainText('12-23 01时');
+  });
+
+  test('an unlinked requirement keeps its run history readable instead of dead links', async ({ page }) => {
+    await gotoApp(page, DEMO_ROUTES.requirements);
+    const card = page.getByTestId('requirement-card-712374811');
+    await card.getByRole('button', { name: '解绑' }).click();
+    await page.getByTestId('confirm-dialog-action').click();
+    await expect(page.getByTestId('requirement-card-712374811')).toHaveCount(0);
+
+    await clickProjectTab(page, '运行历史');
+    await expect(page.getByRole('heading', { name: '运行历史', level: 1 })).toBeVisible();
+    const row = page.getByTestId('run-row-712374811@2026-12-23');
+    await expect(row).toContainText('已解绑');
+    await page.getByTestId('open-run-712374811@2026-12-23').click();
+
+    await expect(page.getByRole('heading', { name: '缺陷工作台', level: 1 })).toBeVisible();
+    await expect(page.getByTestId('unbound-requirement-banner')).toBeVisible();
+    await expect(page.getByTestId('bug-row-7897944646')).toBeVisible();
+    await expect(page.getByTestId('go-accept-7897944646')).toHaveCount(0);
   });
 
   test('run-history filter pickers are liquid-glass selects with halo focus, hover feedback and an active state', async ({
