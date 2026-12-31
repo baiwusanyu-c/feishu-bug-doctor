@@ -171,7 +171,7 @@ function mockAttachmentMeta(files?: File[]): FeedbackAttachmentMeta[] {
 }
 
 /**
- * Stateful in-memory implementation of the 35-method UI contract. Used by Storybook, the
+ * Stateful in-memory implementation of the 36-method UI contract. Used by Storybook, the
  * standalone preview used by Playwright, and component tests. It models the user-visible
  * state machine (accept / reject / rework / ignore / manual fix) without any network or disk.
  */
@@ -179,6 +179,7 @@ export class MockBugDoctorApi implements BugDoctorApi {
   private snapshot: Snapshot;
   private readonly listeners = new Set<FrameListener>();
   private pendingRefreshCalls = 0;
+  private branchRefreshCalls = 0;
   private readonly builtinSelfCheckPrompt = normalizeSelfCheckPrompt(DEMO_BUILTIN_SELF_CHECK_PROMPT);
 
   constructor(initial?: Snapshot) {
@@ -339,6 +340,7 @@ export class MockBugDoctorApi implements BugDoctorApi {
       trellisVersion: probe.trellisVersion ?? null,
       trellisWarnings: probe.trellisWarnings ?? [],
       branches: probe.branches ?? ['main'],
+      branchesSyncedAt: now,
       statusMapping: { pending: '待处理', processing: '处理中', verifying: '待验证' },
       selfCheckPrompt: this.snapshot.settings.globalSelfCheckPrompt,
       selfCheckPromptIsCustom: false,
@@ -346,6 +348,22 @@ export class MockBugDoctorApi implements BugDoctorApi {
       updatedAt: now,
     };
     this.snapshot.projects.push(project);
+    this.emit();
+    return clone(project);
+  }
+
+  async refreshProjectBranches(projectId: string): Promise<Project> {
+    const project = this.snapshot.projects.find((p) => p.id === projectId);
+    if (!project) throw new BugDoctorApiError('not_found', '项目不存在。');
+    this.branchRefreshCalls += 1;
+    // The demo remote has moved on since the fixture snapshot was cached: dev-v2.8 was created
+    // later, exactly like a branch pushed to origin after the project was linked.
+    if (project.id === DEMO_PROJECT_ID) {
+      project.branches = Array.from(new Set([...(project.branches ?? [project.defaultBranch]), 'dev-v2.8']));
+    }
+    const now = nowIso();
+    project.branchesSyncedAt = now;
+    project.updatedAt = now;
     this.emit();
     return clone(project);
   }
@@ -1089,6 +1107,11 @@ export class MockBugDoctorApi implements BugDoctorApi {
   /** Storybook helper: expose whether refreshPending has been called since mount. */
   get pendingRefreshCount(): number {
     return this.pendingRefreshCalls;
+  }
+
+  /** Test helper: how many times the branch list was refreshed since mount. */
+  get branchRefreshCount(): number {
+    return this.branchRefreshCalls;
   }
 
   /** Test helper: a stable bug for assertions. */

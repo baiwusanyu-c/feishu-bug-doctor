@@ -23,7 +23,7 @@ export interface BugDoctorStoryProps {
 /**
  * Mounts the real production `BugDoctorApp` over a fresh stateful `MockBugDoctorApi`.
  * Every mount gets its own API instance, so accept / reject / ignore / trigger edits in one story
- * never leak into another. The story stays interactive because all 35 methods are implemented.
+ * never leak into another. The story stays interactive because all 36 methods are implemented.
  */
 const defaultPickDirectory: PickDirectory = async () => 'D:\\chapanda-project\\picked-project';
 

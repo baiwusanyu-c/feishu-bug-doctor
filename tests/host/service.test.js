@@ -152,6 +152,35 @@ describe('projects & requirements', () => {
     await expect(h.service.updateProjectConfig('nope', {})).rejects.toMatchObject({ code: 'not_found' });
   });
 
+  it('refreshProjectBranches replaces the stale cached list with fresh remote heads, and keeps it when git fails', async () => {
+    const h = await createTestHost();
+    expect(h.project.branches).toEqual(['main', 'feature/x']);
+    expect(h.project.branchesSyncedAt).toBeTruthy();
+
+    // The remote gained dev-v2.8 and dropped feature/x after the project was linked.
+    h.git.lsRemoteHeadsResult = ['main', 'dev-v2.8', 'develop'];
+    const refreshed = await h.service.invoke('refreshProjectBranches', [h.project.id]);
+    expect(refreshed.branches).toEqual(['main', 'dev-v2.8', 'develop']);
+    expect(refreshed.branchesSyncedAt).toBeTruthy();
+    expect(h.service.getSnapshot().projects.find((p) => p.id === h.project.id).branches).toEqual([
+      'main',
+      'dev-v2.8',
+      'develop',
+    ]);
+
+    h.git.lsRemoteHeadsError = new Error('network down');
+    await expect(h.service.refreshProjectBranches(h.project.id)).rejects.toMatchObject({
+      code: 'branch_refresh_failed',
+    });
+    // A failed refresh must not wipe the list the UI is showing.
+    expect(h.service.getSnapshot().projects.find((p) => p.id === h.project.id).branches).toEqual([
+      'main',
+      'dev-v2.8',
+      'develop',
+    ]);
+    await expect(h.service.refreshProjectBranches('nope')).rejects.toMatchObject({ code: 'not_found' });
+  });
+
   it('importRequirement: workItemId or URL, duplicate / invalid handling, loadMyRequirements alreadyImported', async () => {
     const h = await createTestHost();
     expect(h.requirement).toMatchObject({

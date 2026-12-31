@@ -133,9 +133,10 @@ function RequirementCard({
   const triggers = snapshot.triggers.filter((t) => t.reqId === requirement.id);
   const run = latestRunForRequirement(snapshot, requirement.id);
   const branches = Array.from(
-    new Set([...(project.branches ?? [project.defaultBranch]), requirement.developmentBranch]),
+    new Set([project.defaultBranch, ...(project.branches ?? []), requirement.developmentBranch]),
   );
   const branchBusy = Boolean(state.busy[`branch:${requirement.id}`]);
+  const branchesRefreshing = Boolean(state.busy[`branches:${project.id}`]);
   const pendingLoading = state.pendingRefresh[requirement.id]?.status === 'loading';
   const scheduleDisabled = !project.trellisOk;
   const lastRunText = run
@@ -174,6 +175,27 @@ function RequirementCard({
                     void actions.updateRequirementBranch(requirement.id, branch);
                   }
                 }}
+                onOpenChange={(open) => {
+                  if (open) void actions.refreshProjectBranches(project.id, { silent: true });
+                }}
+                footer={
+                  <button
+                    type="button"
+                    data-testid={`refresh-branches-${project.id}`}
+                    aria-label={t('手动更新分支列表')}
+                    disabled={branchesRefreshing}
+                    onPointerDown={(event) => event.stopPropagation()}
+                    onClick={(event) => {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      void actions.refreshProjectBranches(project.id, { force: true });
+                    }}
+                    className="fbd-branch-refresh-btn flex h-9 w-full cursor-pointer items-center gap-2 rounded-2xl px-3.5 text-left text-[13px] font-medium outline-none hover:bg-black/8 focus-visible:ring-2 focus-visible:ring-[#3291FF] disabled:cursor-default disabled:opacity-50 dark:hover:bg-white/12"
+                  >
+                    <RefreshCw size={14} aria-hidden className={branchesRefreshing ? 'animate-spin' : undefined} />
+                    <span>{branchesRefreshing ? t('更新中…') : t('手动更新')}</span>
+                  </button>
+                }
                 className="!w-full"
               />
             </div>

@@ -36,6 +36,18 @@ describe('createHttpBugDoctorApi', () => {
     expect(typeof fetchImpl).toBe('function');
   });
 
+  it('calls refreshProjectBranches through the RPC route and returns the refreshed project', async () => {
+    const bodies: unknown[] = [];
+    const fetchImpl = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      bodies.push(JSON.parse(String(init?.body)));
+      return jsonResponse({ ok: true, value: { id: 'proj-1', branches: ['main', 'dev-v2.8'] } });
+    }) as unknown as typeof fetch;
+    const api = createHttpBugDoctorApi({ fetchImpl });
+    const project = await api.refreshProjectBranches('proj-1');
+    expect(project.branches).toEqual(['main', 'dev-v2.8']);
+    expect(bodies).toEqual([{ method: 'refreshProjectBranches', args: ['proj-1'] }]);
+  });
+
   it('passes self-check prompt edits through the existing positional RPC methods', async () => {
     const bodies: unknown[] = [];
     const fetchImpl = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {

@@ -43,7 +43,7 @@ function systemPrefersDark(): boolean {
 
 /**
  * Standalone preview used by `pnpm dev` and Playwright. It mounts the exact production App with
- * the same 35-method contract implemented in memory. `?state=empty` exercises the first-run UI.
+ * the same 36-method contract implemented in memory. `?state=empty` exercises the first-run UI.
  */
 function buildSnapshot(): Snapshot {
   const snapshot = createDemoSnapshot();

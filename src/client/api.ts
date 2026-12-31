@@ -86,7 +86,7 @@ function parseSseChunk(buffer: string, onData: (payload: string) => void): strin
 }
 
 /**
- * Client transport used by the DSH plugin. Every one of the 35 methods is an authenticated
+ * Client transport used by the DSH plugin. Every one of the 36 methods is an authenticated
  * same-origin Host Fetch call; `watchSnapshot` consumes the Host's push stream (SSE) and
  * reconnects with capped backoff when the carrier drops. The method names and payloads are
  * exactly those of the UI↔Host contract in docs/02 §6.
@@ -215,6 +215,7 @@ export function createHttpBugDoctorApi(options: HttpBugDoctorApiOptions = {}): B
 
     probeProject: (path) => call<ProjectProbe>('probeProject', [path]),
     addProject: (path, title) => call<Project>('addProject', [path, title]),
+    refreshProjectBranches: (projectId) => call<Project>('refreshProjectBranches', [projectId]),
     removeProject: async (id) => {
       await call<void>('removeProject', [id]);
     },

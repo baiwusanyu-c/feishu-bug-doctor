@@ -154,6 +154,18 @@ describe('MockBugDoctorApi (the stateful contract used by Storybook/Playwright)'
     ).toBe('release/v1.4');
   });
 
+  it('refreshProjectBranches discovers a newly created remote branch and emits a snapshot', async () => {
+    const before = api.getCurrentSnapshot();
+    expect(before.projects.find((p) => p.id === DEMO_PROJECT_ID)?.branches).not.toContain('dev-v2.8');
+
+    const refreshed = await api.refreshProjectBranches(DEMO_PROJECT_ID);
+    expect(refreshed.branches).toContain('dev-v2.8');
+    expect(refreshed.branchesSyncedAt).toBeTruthy();
+    expect(api.branchRefreshCount).toBe(1);
+    expect(api.getCurrentSnapshot().projects.find((p) => p.id === DEMO_PROJECT_ID)?.branches).toContain('dev-v2.8');
+    await expect(api.refreshProjectBranches('missing')).rejects.toMatchObject({ code: 'not_found' });
+  });
+
   it('imports demands from URL or ID and rejects duplicates / bad input', async () => {
     await expect(api.importRequirement(DEMO_PROJECT_ID, { url: 'no id here' })).rejects.toMatchObject({
       code: 'invalid_requirement',

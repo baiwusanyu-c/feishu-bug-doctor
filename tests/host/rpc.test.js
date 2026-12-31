@@ -72,11 +72,12 @@ function rpcRequest(body, method = 'POST') {
 }
 
 describe('RPC route contract', () => {
-  it('exposes exactly the 35 contract methods (34 RPC + watchSnapshot) and the two routes', () => {
-    expect(RPC_METHODS).toHaveLength(34);
-    expect(CONTRACT_METHODS).toHaveLength(35);
-    expect(new Set(CONTRACT_METHODS).size).toBe(35);
+  it('exposes exactly the 36 contract methods (35 RPC + watchSnapshot) and the two routes', () => {
+    expect(RPC_METHODS).toHaveLength(35);
+    expect(CONTRACT_METHODS).toHaveLength(36);
+    expect(new Set(CONTRACT_METHODS).size).toBe(36);
     expect(CONTRACT_METHODS).toContain('watchSnapshot');
+    expect(CONTRACT_METHODS).toContain('refreshProjectBranches');
     expect(ROUTES.rpc).toBe('/api/feishu-bug-doctor/rpc');
     expect(ROUTES.watch).toBe('/api/feishu-bug-doctor/watch');
   });

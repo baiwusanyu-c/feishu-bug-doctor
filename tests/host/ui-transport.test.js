@@ -80,6 +80,34 @@ describe('Client API ↔ Host RPC/SSE integration', () => {
     expect(error.message).toContain('missing-bug');
   });
 
+  it('refreshes project branches through the real envelope and pushes the fresh list over SSE', async () => {
+    const host = await createTestHost();
+    hosts.push(host);
+    host.git.lsRemoteHeadsResult = ['main', 'dev-v2.8'];
+    const api = createHttpBugDoctorApi({ fetchImpl: transportFor(host.service) });
+    const snapshots = [];
+    const controller = new AbortController();
+    const watching = Promise.resolve(
+      api.watchSnapshot(controller.signal, (frame) => {
+        if (frame.type === 'snapshot' && frame.snapshot) snapshots.push(frame.snapshot);
+      }),
+    );
+    await waitUntil(() => snapshots.length >= 1, { timeoutMs: 4000 });
+
+    const project = await api.refreshProjectBranches(host.project.id);
+    expect(project.branches).toEqual(['main', 'dev-v2.8']);
+    expect(project.branchesSyncedAt).toBeTruthy();
+    await waitUntil(
+      () =>
+        snapshots.some((snapshot) =>
+          snapshot.projects.find((item) => item.id === host.project.id)?.branches?.includes('dev-v2.8'),
+        ),
+      { timeoutMs: 4000 },
+    );
+    controller.abort();
+    await watching;
+  });
+
   it('streams the initial snapshot and a fresh snapshot after a mutation over SSE, then aborts cleanly', async () => {
     const host = await createTestHost({ seedProject: false });
     hosts.push(host);

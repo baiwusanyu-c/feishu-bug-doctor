@@ -76,6 +76,7 @@ export interface AppActions {
   addSupplement(bugKey: string, note: string, selfCheckPrompt?: string, files?: File[]): Promise<boolean>;
   setIgnore(bugKey: string, on: boolean): Promise<boolean>;
   updateRequirementBranch(id: string, branch: string): Promise<boolean>;
+  refreshProjectBranches(projectId: string, opts?: { silent?: boolean; force?: boolean }): Promise<boolean>;
   toggleTrigger(id: string, on: boolean): Promise<boolean>;
   removeProject(id: string): Promise<boolean>;
   removeRequirement(id: string): Promise<boolean>;
@@ -139,6 +140,12 @@ function isStale(error: unknown): boolean {
   return error instanceof BugDoctorApiError && (error.code === 'stale' || error.code === 'STALE');
 }
 
+/** Auto branch refreshes at most once per window per project; manual update always forces. */
+const BRANCHES_REFRESH_TTL_MS = 15_000;
+const BRANCHES_POLL_MS = 60_000;
+
+type BranchRefreshOutcome = { ok: boolean; project?: Project; error?: unknown };
+
 export function useAppController(api: BugDoctorApi, options: UseAppControllerOptions = {}): AppController {
   const { locale, t, tp } = useI18n();
   const { initialSnapshot = null, initialRoute, initialDialog = null, syncHash = true } = options;
@@ -160,6 +167,8 @@ export function useAppController(api: BugDoctorApi, options: UseAppControllerOpt
 
   const inflightRef = useRef(new Set<string>());
   const pendingInflightRef = useRef(new Map<string, Promise<void>>());
+  const branchRefreshesRef = useRef(new Map<string, Promise<BranchRefreshOutcome>>());
+  const branchLastRefreshRef = useRef(new Map<string, number>());
   const actionsRef = useRef<AppActions | null>(null);
   const initialGroupRef = useRef(options.initialGroup ?? null);
 
@@ -578,6 +587,46 @@ export function useAppController(api: BugDoctorApi, options: UseAppControllerOpt
           }
         });
         return ok;
+      },
+
+      refreshProjectBranches: async (projectId, opts = {}) => {
+        const silent = opts.silent === true;
+        const force = opts.force === true;
+        let request = branchRefreshesRef.current.get(projectId);
+        if (!request) {
+          const last = branchLastRefreshRef.current.get(projectId) ?? 0;
+          if (!force && Date.now() - last < BRANCHES_REFRESH_TTL_MS) return true;
+          branchLastRefreshRef.current.set(projectId, Date.now());
+          const pending = (async (): Promise<BranchRefreshOutcome> => {
+            let outcome: BranchRefreshOutcome = { ok: false };
+            await runBusy(`branches:${projectId}`, async () => {
+              try {
+                const project = await api.refreshProjectBranches(projectId);
+                outcome = { ok: true, project };
+              } catch (error) {
+                outcome = { ok: false, error };
+              }
+            });
+            return outcome;
+          })();
+          request = pending;
+          branchRefreshesRef.current.set(projectId, pending);
+          const clear = (): void => {
+            if (branchRefreshesRef.current.get(projectId) === pending) branchRefreshesRef.current.delete(projectId);
+          };
+          void pending.then(clear, clear);
+        }
+        const outcome = await request;
+        if (outcome.ok) {
+          if (!silent && outcome.project) {
+            toast.success(t('分支列表已更新'), {
+              description: t('已同步 {count} 个远端分支。', { count: outcome.project.branches?.length ?? 0 }),
+            });
+          }
+          return true;
+        }
+        if (!silent) presentError(outcome.error, t('刷新分支列表失败'));
+        return false;
       },
 
       toggleTrigger: async (id, on) => {
@@ -1014,6 +1063,8 @@ export function useAppController(api: BugDoctorApi, options: UseAppControllerOpt
     state.route.page === 'project' && state.route.tab === 'board'
       ? activeRequirementId(state, state.route.projectId)
       : null;
+  const requirementsProjectId =
+    state.route.page === 'project' && state.route.tab === 'requirements' ? state.route.projectId : null;
   const hasSnapshot = state.snapshot !== null;
   useEffect(() => {
     if (!activeReqId || !hasSnapshot) return;
@@ -1021,6 +1072,29 @@ export function useAppController(api: BugDoctorApi, options: UseAppControllerOpt
     if (!current) return;
     void current.refreshPending(activeReqId);
   }, [activeReqId, hasSnapshot]);
+
+  // Keep the development-branch picker in sync with origin while the requirements page is open:
+  // refresh on entry, on window focus/visibility, and periodically. The action dedupes in-flight
+  // requests and applies a short TTL, so StrictMode and rapid focus changes never storm git.
+  useEffect(() => {
+    if (!requirementsProjectId || !hasSnapshot) return;
+    const refresh = (): void => {
+      void actionsRef.current?.refreshProjectBranches(requirementsProjectId, { silent: true });
+    };
+    refresh();
+    if (typeof window === 'undefined') return;
+    window.addEventListener('focus', refresh);
+    const onVisibility = (): void => {
+      if (document.visibilityState === 'visible') refresh();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    const timer = window.setInterval(refresh, BRANCHES_POLL_MS);
+    return () => {
+      window.removeEventListener('focus', refresh);
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.clearInterval(timer);
+    };
+  }, [requirementsProjectId, hasSnapshot]);
 
   return { state, dispatch, api, actions };
 }

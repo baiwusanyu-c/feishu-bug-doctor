@@ -61,6 +61,10 @@ export type GlassSelectProps = {
   tempo?: GlassTempo
   /** Which glass the control is made of: `hybrid`, the kit's own `liquid` or the milky `frosted` (see glass-surface.tsx). Default: the nearest GlassSurfaceProvider's, else `hybrid`. */
   surface?: GlassSurface
+  /** Extra content pinned under the options inside the popup, e.g. a refresh action. */
+  footer?: ReactNode
+  /** Called when the popup opens or closes. */
+  onOpenChange?: (open: boolean) => void
   className?: string
 }
 
@@ -73,7 +77,7 @@ const matched = (text: string, query: string) => {
   return ranges.length ? matchSegments(text, ranges).map((s, i) => (s.match ? s.text : <span key={i} className="opacity-60">{s.text}</span>)) : text
 }
 
-export function GlassSelect({ label, options, value, defaultValue, onValueChange, placeholder, search, empty = 'No results', disabled, name, tempo, surface, className = '' }: GlassSelectProps) {
+export function GlassSelect({ label, options, value, defaultValue, onValueChange, placeholder, search, empty = 'No results', disabled, name, tempo, surface, footer, onOpenChange, className = '' }: GlassSelectProps) {
   const popup = useGlassPopup({ matchWidth: true, tempo, surface })
   const controlled = value !== undefined ? { value } : {}
   const initial = defaultValue !== undefined ? { defaultValue } : {}
@@ -137,6 +141,7 @@ export function GlassSelect({ label, options, value, defaultValue, onValueChange
       {...initial}
       {...searching}
       onValueChange={(next: unknown) => onValueChange?.((next as string | null) ?? null)}
+      onOpenChange={(open: boolean) => onOpenChange?.(open)}
       placeholder={placeholder}
       disabled={disabled}
       name={name}
@@ -188,6 +193,15 @@ export function GlassSelect({ label, options, value, defaultValue, onValueChange
         ) : (
           list
         )}
+        {footer ? (
+          <div
+            data-glass-item=""
+            style={{ '--glass-i': Math.min(options.length + 1, 8) } as CSSProperties}
+            className="mt-1 border-t border-current/10 px-1 pt-1"
+          >
+            {footer}
+          </div>
+        ) : null}
       </SelectContent>
     </Select>
   )

@@ -10,10 +10,11 @@
  */
 import { BugDoctorError, sanitizeMessage } from './errors.js';
 
-/** The 34 RPC methods of the BugDoctorApi contract (watchSnapshot is the 35th, over SSE). */
+/** The 35 RPC methods of the BugDoctorApi contract (watchSnapshot is the 36th, over SSE). */
 export const RPC_METHODS = Object.freeze([
   'probeProject',
   'addProject',
+  'refreshProjectBranches',
   'removeProject',
   'updateProjectConfig',
   'listRequirements',
@@ -48,7 +49,7 @@ export const RPC_METHODS = Object.freeze([
   'readDoctorLog',
 ]);
 
-/** All 35 methods of the UI contract: 34 RPC + watchSnapshot (served by GET /watch). */
+/** All 36 methods of the UI contract: 35 RPC + watchSnapshot (served by GET /watch). */
 export const CONTRACT_METHODS = Object.freeze([...RPC_METHODS, 'watchSnapshot']);
 
 export const ROUTES = Object.freeze({

@@ -1,5 +1,5 @@
 /**
- * BugDoctorService — the 35-method UI ↔ Host contract (34 RPC + watchSnapshot over SSE).
+ * BugDoctorService — the 36-method UI ↔ Host contract (35 RPC + watchSnapshot over SSE).
  *
  * Constructed by `index.js` with the running Cordis context; tests can construct it directly
  * with a temp dataDir and injected fakes (`overrides`).
@@ -179,6 +179,8 @@ export class BugDoctorService {
     this.runner = null;
     this.scheduler = null;
     this.watchers = new Set();
+    /** In-flight branch-list refreshes keyed by project id, so concurrent callers share one ls-remote. */
+    this._branchRefreshes = new Map();
     this.initError = null;
     this._initPromise = null;
     this._resolveReady = null;
@@ -908,6 +910,7 @@ export class BugDoctorService {
       trellisVersion: probe.trellisVersion ?? null,
       trellisWarnings: probe.trellisWarnings ?? [],
       branches: probe.branches ?? [],
+      branchesSyncedAt: now,
       statusMapping: { pending: '待处理', processing: '处理中', verifying: '待验证' },
       createdAt: now,
       updatedAt: now,
@@ -922,6 +925,46 @@ export class BugDoctorService {
         this.logger.warn('[feishu-bug-doctor] 追加 .gitignore 失败:', error?.message ?? error);
     }
     return this._projectView(project);
+  }
+
+  /**
+   * Re-read `refs/heads/*` from origin and replace the cached list. On failure the cached list is
+   * kept so the dropdown keeps working; the client shows the error only for manual refreshes.
+   */
+  async refreshProjectBranches(rawId) {
+    const id = requireString(rawId, '缺少项目 id');
+    const project = this._requireProject(id);
+    const inflight = this._branchRefreshes.get(id);
+    if (inflight) return inflight;
+    const task = this._performBranchRefresh(project).finally(() => {
+      this._branchRefreshes.delete(id);
+    });
+    this._branchRefreshes.set(id, task);
+    return task;
+  }
+
+  async _performBranchRefresh(project) {
+    let names;
+    try {
+      names = await this.gitOps.lsRemoteHeads(project.path);
+    } catch (error) {
+      throw new BugDoctorError(
+        'branch_refresh_failed',
+        `刷新远端分支失败：${sanitizeMessage(error instanceof Error ? error.message : String(error))}`,
+      );
+    }
+    const branches = [
+      ...new Set((Array.isArray(names) ? names : []).map((name) => String(name).trim()).filter(Boolean)),
+    ];
+    const now = this.now().toISOString();
+    await this.registry.mutate((state) => {
+      const live = state.projects.find((p) => p.id === project.id);
+      if (!live) return;
+      live.branches = branches;
+      live.branchesSyncedAt = now;
+      live.updatedAt = now;
+    });
+    return this._projectView(this._requireProject(project.id));
   }
 
   async removeProject(id) {
@@ -1968,6 +2011,8 @@ export class BugDoctorService {
         return this.probeProject(a[0]);
       case 'addProject':
         return this.addProject(a[0], a[1]);
+      case 'refreshProjectBranches':
+        return this.refreshProjectBranches(a[0]);
       case 'removeProject':
         return this.removeProject(a[0]);
       case 'updateProjectConfig':

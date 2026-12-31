@@ -46,6 +46,8 @@ export interface Project {
   trellisVersion?: string | null;
   trellisWarnings?: string[];
   branches?: string[];
+  /** When the cached branch list was last read from origin (ISO timestamp). */
+  branchesSyncedAt?: string;
   statusMapping: StatusMapping;
   /** Effective project self-check prompt: project override, otherwise global/built-in. */
   selfCheckPrompt: string;
@@ -423,7 +425,7 @@ export interface ProjectConfigPatch extends Partial<Pick<Project, 'statusMapping
 }
 
 /**
- * The 35-method UI↔Host contract. The DSH build implements this over authenticated same-origin
+ * The 36-method UI↔Host contract. The DSH build implements this over authenticated same-origin
  * Host Fetch routes (the browser-side equivalent of `ctx.remote.bugDoctor.*`); Storybook and
  * Playwright run the same interface against a stateful in-memory implementation.
  */
@@ -432,6 +434,7 @@ export interface BugDoctorApi {
 
   probeProject(path: string): Promise<ProjectProbe>;
   addProject(path: string, title?: string): Promise<Project>;
+  refreshProjectBranches(projectId: string): Promise<Project>;
   removeProject(id: string): Promise<void>;
   updateProjectConfig(id: string, patch: ProjectConfigPatch): Promise<Project>;
 

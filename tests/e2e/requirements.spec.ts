@@ -56,6 +56,22 @@ test.describe('P2 · 需求与调度', () => {
     await expect(card.getByRole('combobox')).toContainText('release/v1.4');
   });
 
+  test('auto-updates the branch list on entry and offers a manual update action inside the dropdown', async ({
+    page,
+  }) => {
+    await gotoApp(page, DEMO_ROUTES.requirements);
+    const card = page.getByTestId('requirement-card-712374811');
+    await card.getByRole('combobox').click();
+    // dev-v2.8 exists on the demo remote but not in the cached project snapshot.
+    await expect(page.getByRole('option', { name: 'dev-v2.8' })).toBeVisible();
+    const refresh = page.getByTestId('refresh-branches-proj-panda');
+    await expect(refresh).toBeVisible();
+    await expect(refresh).toContainText('手动更新');
+    await refresh.click();
+    await expect(page.getByTestId('bug-doctor-app').getByText('分支列表已更新', { exact: true })).toBeVisible();
+    await expect(page.getByRole('option', { name: 'dev-v2.8' })).toBeVisible();
+  });
+
   test('adds a requirement from a URL or ID and later unbinds it after confirmation', async ({ page }) => {
     await gotoApp(page, DEMO_ROUTES.requirements);
     const input = page.getByRole('textbox', { name: '飞书需求链接或需求 ID' });

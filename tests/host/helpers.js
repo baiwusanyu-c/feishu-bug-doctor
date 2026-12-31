@@ -20,6 +20,9 @@ export class FakeGitOps {
     this.seq = 0;
     this.probeResult = null;
     this.remoteBranchExistsResult = true;
+    /** `lsRemoteHeads` result for branch-list refreshes; tests mutate it between calls. */
+    this.lsRemoteHeadsResult = ['main', 'feature/x'];
+    this.lsRemoteHeadsError = null;
     this.mergeResult = { merged: true, conflict: false, message: '' };
     this.failPush = 0;
     this.failAmend = false;
@@ -114,6 +117,13 @@ export class FakeGitOps {
   async remoteBranchExists(_projectPath, branch) {
     this.calls.push(['remoteBranchExists', branch]);
     return this.remoteBranchExistsResult;
+  }
+
+  async lsRemoteHeads(_repoPath, branch = null) {
+    this.calls.push(['lsRemoteHeads', branch]);
+    if (this.lsRemoteHeadsError) throw this.lsRemoteHeadsError;
+    const heads = [...this.lsRemoteHeadsResult];
+    return branch ? heads.filter((name) => name === branch) : heads;
   }
 }
 
