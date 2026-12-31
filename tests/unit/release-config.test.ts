@@ -41,7 +41,10 @@ describe('GitHub test workflow', () => {
     const shards: unknown[] = e2e.strategy?.matrix?.shard ?? [];
     expect(shards.length).toBeGreaterThan(1);
     expect(e2e.strategy?.['fail-fast']).toBe(false);
-    expect(runText(e2e)).toContain(`pnpm run test:e2e -- --shard=\${{ matrix.shard }}/${shards.length}`);
+    // Direct binary, not `pnpm run test:e2e -- --shard=...`: on Linux the latter forwards
+    // the `--` too, so Playwright ignores --shard and every shard runs the whole suite.
+    expect(runText(e2e)).toContain(`pnpm exec playwright test --shard=\${{ matrix.shard }}/${shards.length}`);
+    expect(runText(e2e)).not.toContain('test:e2e -- --shard=');
     expect(e2e.name).toContain(`\${{ matrix.shard }}/${shards.length}`);
     expect(runText(testWorkflow.jobs.e2e)).toContain('playwright install --with-deps chromium');
     const report = stepsOf(e2e).find((step) => step.uses === 'actions/upload-artifact@v7');

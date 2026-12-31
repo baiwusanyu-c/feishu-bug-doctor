@@ -90,7 +90,10 @@ jobs:
       - name: Install Playwright Chromium
         run: pnpm exec playwright install --with-deps chromium
       - name: Run Playwright end-to-end tests
-        run: pnpm run test:e2e -- --shard=${{ matrix.shard }}/6
+        # Call the Playwright binary directly: on Linux `pnpm run test:e2e -- --shard=...`
+        # forwards the `--` too, so Playwright treats --shard as a file filter and runs the
+        # whole suite in every shard (seen in the v0.0.1-rc.9 run: 6 x 63 tests).
+        run: pnpm exec playwright test --shard=${{ matrix.shard }}/6
         env:
           CI: true
           PW_CHANNEL: chromium
