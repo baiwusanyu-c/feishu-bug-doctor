@@ -203,4 +203,26 @@ test.describe('P1 · 项目列表', () => {
     await expect(page.locator('.fbd-crumb-current')).toHaveText('data-panel-front');
     await expect(page.getByText('关联需求')).toBeVisible();
   });
+
+  test('进入工作台 opens the latest historical run when every requirement is unlinked', async ({ page }) => {
+    await gotoApp(page, DEMO_ROUTES.requirements);
+    for (const workItemId of ['712374811', '712374900']) {
+      const card = page.getByTestId(`requirement-card-${workItemId}`);
+      await card.getByRole('button', { name: '解绑' }).click();
+      await page.getByTestId('confirm-dialog-action').click();
+      await expect(page.getByTestId(`requirement-card-${workItemId}`)).toHaveCount(0);
+    }
+
+    // Stay in the same in-memory app: a page.goto reload would recreate the demo snapshot.
+    await page.evaluate(() => {
+      window.location.hash = '#/projects';
+    });
+    await expect(page.getByRole('heading', { name: 'Bug 医生', level: 1 })).toBeVisible();
+    const projectCard = page.getByTestId('project-card-panda-claw-web');
+    await projectCard.getByRole('button', { name: /进入工作台/ }).click();
+    await expect(page.getByRole('heading', { name: '缺陷工作台', level: 1 })).toBeVisible();
+    await expect(page.getByTestId('unbound-requirement-banner')).toBeVisible();
+    await expect(page.getByTestId('time-picker')).toContainText('12-23 01时');
+    await expect(page.getByTestId('bug-row-7897944646')).toBeVisible();
+  });
 });

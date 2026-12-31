@@ -188,4 +188,61 @@ describe('appReducer', () => {
     const next = appReducer(state, { type: 'snapshot', frame: frame(nextSnapshot, 9) });
     expect(activeRequirementId(next, DEMO_PROJECT_ID)).toBe(DEMO_REQ_ID);
   });
+
+  it('only keeps an explicit historical selection while the board route points at it', () => {
+    const unbound = createDemoSnapshot();
+    unbound.requirements = unbound.requirements.filter((req) => req.id !== 'req-712374900');
+    unbound.rev = 3;
+    let state = createInitialState({
+      route: { page: 'project', projectId: DEMO_PROJECT_ID, tab: 'board', reqId: 'req-712374900' },
+      snapshot: unbound,
+    });
+    expect(activeRequirementId(state, DEMO_PROJECT_ID)).toBe('req-712374900');
+
+    // Leaving the board keeps the selection, but the fallback wins when the route no longer names it.
+    state = appReducer(state, {
+      type: 'navigate',
+      route: { page: 'project', projectId: DEMO_PROJECT_ID, tab: 'requirements' },
+    });
+    expect(activeRequirementId(state, DEMO_PROJECT_ID)).toBe(DEMO_REQ_ID);
+    state = appReducer(state, {
+      type: 'navigate',
+      route: { page: 'project', projectId: DEMO_PROJECT_ID, tab: 'board' },
+    });
+    expect(activeRequirementId(state, DEMO_PROJECT_ID)).toBe(DEMO_REQ_ID);
+
+    // A route pointing at an unlinked id with no run history cannot be resolved.
+    const noRuns = createDemoSnapshot();
+    noRuns.requirements = noRuns.requirements.filter((req) => req.id !== 'req-712374900');
+    noRuns.runs = noRuns.runs.filter((run) => run.requirementId !== 'req-712374900');
+    noRuns.rev = 3;
+    const routedMissingRun = createInitialState({
+      route: { page: 'project', projectId: DEMO_PROJECT_ID, tab: 'board', reqId: 'req-712374900' },
+      snapshot: noRuns,
+    });
+    expect(activeRequirementId(routedMissingRun, DEMO_PROJECT_ID)).toBe(DEMO_REQ_ID);
+  });
+
+  it('ignores an explicit selection that belongs to another project and falls back past empty state', () => {
+    const state = createInitialState({
+      route: { page: 'project', projectId: DEMO_PROJECT_ID, tab: 'board' },
+      snapshot,
+    });
+    const foreign = appReducer(state, {
+      type: 'select-requirement',
+      projectId: DEMO_PROJECT_ID,
+      reqId: 'req-712374955',
+    });
+    expect(activeRequirementId(foreign, DEMO_PROJECT_ID)).toBe(DEMO_REQ_ID);
+
+    const empty = createDemoSnapshot();
+    empty.requirements = empty.requirements.filter((req) => req.projectId !== DEMO_PROJECT_ID);
+    empty.runs = empty.runs.filter((run) => run.projectId !== DEMO_PROJECT_ID);
+    const emptyState = createInitialState({
+      route: { page: 'project', projectId: DEMO_PROJECT_ID, tab: 'board' },
+      snapshot: empty,
+    });
+    expect(activeRequirementId(emptyState, DEMO_PROJECT_ID)).toBeNull();
+    expect(activeRequirementId(createInitialState({ route: { page: 'projects' } }), DEMO_PROJECT_ID)).toBeNull();
+  });
 });

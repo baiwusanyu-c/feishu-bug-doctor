@@ -11,17 +11,20 @@ import {
   formatRunTitle,
   friendlyNextRun,
   groupCounts,
+  isRequirementBound,
   latestRunForRequirement,
   nextRunForTriggers,
   projectStats,
   projectsWithUpcomingRuns,
   reasonCodeLabel,
+  resolveRequirement,
   runResult,
   runSummaryTitle,
   skipRuleDescription,
   timeBucketLabel,
   timeBucketOf,
   timeBucketsForRuns,
+  unboundRequirements,
 } from '../../src/client/lib/format';
 import {
   createDemoSnapshot,
@@ -221,5 +224,114 @@ describe('format helpers', () => {
       '7897944788',
       '7897944812',
     ]);
+  });
+
+  it('reconstructs an unlinked requirement from its latest run, ignoring bound and other-project runs', () => {
+    const custom = createDemoSnapshot();
+    custom.requirements = custom.requirements.filter((req) => req.id !== DEMO_REQ_ID);
+    const baseRun = custom.runs.find((run) => run.runKey === DEMO_RUN_KEY)!;
+    custom.runs = [
+      {
+        ...baseRun,
+        runKey: 'req-latest',
+        startedAt: '2026-12-25T01:00:00+08:00',
+        requirementTitle: '  最新运行标题  ',
+        developmentBranch: 'feature/fresh',
+      },
+      {
+        ...baseRun,
+        runKey: 'req-older',
+        startedAt: '2026-12-24T01:00:00+08:00',
+        requirementTitle: '旧标题',
+        developmentBranch: 'feature/old',
+      },
+      {
+        ...baseRun,
+        runKey: 'other-project',
+        projectId: 'proj-data',
+        requirementId: 'req-other',
+        startedAt: '2026-12-26T01:00:00+08:00',
+        requirementTitle: '其他项目需求',
+      },
+    ];
+
+    expect(isRequirementBound(custom, DEMO_REQ_ID)).toBe(false);
+    expect(isRequirementBound(custom, null)).toBe(false);
+    expect(isRequirementBound(null, DEMO_REQ_ID)).toBe(false);
+    expect(isRequirementBound(snapshot, DEMO_REQ_ID)).toBe(true);
+
+    const pandaHistory = unboundRequirements(custom, DEMO_PROJECT_ID);
+    expect(pandaHistory.map((req) => req.id)).toEqual([DEMO_REQ_ID]);
+    expect(pandaHistory[0]).toMatchObject({
+      id: DEMO_REQ_ID,
+      projectId: DEMO_PROJECT_ID,
+      workItemId: '712374811',
+      title: '最新运行标题',
+      developmentBranch: 'feature/fresh',
+      projectKey: '',
+      url: '',
+      status: '',
+      linkedWorkItemCount: 0,
+      pendingDefectCount: 0,
+      createdAt: '2026-12-25T01:00:00+08:00',
+      updatedAt: '2026-12-25T01:00:00+08:00',
+    });
+    expect(pandaHistory.some((req) => req.id === 'req-712374900')).toBe(false);
+    expect(pandaHistory.some((req) => req.id === 'req-other')).toBe(false);
+    expect(unboundRequirements(custom, 'proj-data').map((req) => req.id)).toEqual(['req-other']);
+    expect(unboundRequirements(null, DEMO_PROJECT_ID)).toEqual([]);
+
+    const resolved = resolveRequirement(custom, DEMO_REQ_ID);
+    expect(resolved).toMatchObject({ id: DEMO_REQ_ID, title: '最新运行标题' });
+    expect(resolveRequirement(custom, 'req-missing')).toBeNull();
+    expect(resolveRequirement(null, DEMO_REQ_ID)).toBeNull();
+    expect(resolveRequirement(custom, null)).toBeNull();
+    expect(resolveRequirement(snapshot, DEMO_REQ_ID)).toBe(snapshot.requirements.find((req) => req.id === DEMO_REQ_ID));
+  });
+
+  it('orders unlinked requirements by newest run and falls back to the log dir / requirement id', () => {
+    const custom = createDemoSnapshot();
+    custom.requirements = [];
+    const baseRun = custom.runs.find((run) => run.runKey === DEMO_RUN_KEY)!;
+    custom.runs = [
+      {
+        ...baseRun,
+        runKey: 'custom-id',
+        requirementId: 'custom-id',
+        requirementTitle: '   ',
+        logDir: '.doctor-log/2026-12-21_id_900001/',
+        startedAt: '2026-12-21T01:00:00+08:00',
+      },
+      {
+        ...baseRun,
+        runKey: 'no-digits',
+        requirementId: 'no-digits',
+        requirementTitle: '',
+        logDir: '.doctor-log/plain/',
+        startedAt: '2026-12-22T01:00:00+08:00',
+      },
+      {
+        ...baseRun,
+        runKey: 'req-777',
+        requirementId: 'req-777',
+        requirementTitle: '',
+        logDir: '.doctor-log/2026-12-24_id_777/',
+        startedAt: '2026-12-24T01:00:00+08:00',
+      },
+      {
+        ...baseRun,
+        runKey: 'custom-id-newer',
+        requirementId: 'custom-id',
+        requirementTitle: '后续标题',
+        logDir: '.doctor-log/2026-12-23_id_900001/',
+        startedAt: '2026-12-23T01:00:00+08:00',
+      },
+    ];
+
+    const list = unboundRequirements(custom, DEMO_PROJECT_ID);
+    expect(list.map((req) => req.id)).toEqual(['req-777', 'custom-id', 'no-digits']);
+    expect(list[0]).toMatchObject({ workItemId: '777', title: '#777', updatedAt: '2026-12-24T01:00:00+08:00' });
+    expect(list[1]).toMatchObject({ workItemId: '900001', title: '后续标题', updatedAt: '2026-12-23T01:00:00+08:00' });
+    expect(list[2]).toMatchObject({ workItemId: '', title: 'no-digits' });
   });
 });

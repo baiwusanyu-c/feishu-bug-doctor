@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { createTestHost, makeDefect, makeTempDir } from './helpers.js';
+import { createTestHost, makeDefect, makeTempDir, waitUntil } from './helpers.js';
 import { RPC_METHODS } from '../../src/host/rpc.js';
 import { BugDoctorService } from '../../src/host/service.js';
 
@@ -179,6 +179,77 @@ describe('projects & requirements', () => {
       'develop',
     ]);
     await expect(h.service.refreshProjectBranches('nope')).rejects.toMatchObject({ code: 'not_found' });
+  });
+
+  it('refreshProjectBranches validates the id, normalizes heads and shares one in-flight ls-remote', async () => {
+    const h = await createTestHost();
+    await expect(h.service.refreshProjectBranches('')).rejects.toMatchObject({ code: 'invalid_args' });
+    await expect(h.service.refreshProjectBranches('   ')).rejects.toMatchObject({ code: 'invalid_args' });
+    await expect(h.service.refreshProjectBranches(undefined)).rejects.toMatchObject({ code: 'invalid_args' });
+
+    h.git.lsRemoteHeadsResult = [' main ', 'main', ' dev-v2.8 ', '', 'dev-v2.8'];
+    const original = h.git.lsRemoteHeads.bind(h.git);
+    let release;
+    const gate = new Promise((resolve) => {
+      release = resolve;
+    });
+    let calls = 0;
+    h.git.lsRemoteHeads = async (...args) => {
+      calls += 1;
+      await gate;
+      return original(...args);
+    };
+
+    const first = h.service.refreshProjectBranches(h.project.id);
+    const second = h.service.invoke('refreshProjectBranches', [h.project.id]);
+    await waitUntil(() => calls === 1);
+    expect(calls).toBe(1);
+    release();
+    const [a, b] = await Promise.all([first, second]);
+    expect(a.branches).toEqual(['main', 'dev-v2.8']);
+    expect(b.branches).toEqual(['main', 'dev-v2.8']);
+    expect(calls).toBe(1);
+
+    // The in-flight entry is cleared once settled, so a later refresh reaches git again.
+    const third = await h.service.refreshProjectBranches(h.project.id);
+    expect(third.branches).toEqual(['main', 'dev-v2.8']);
+    expect(calls).toBe(2);
+  });
+
+  it('refreshProjectBranches sanitizes git errors and does not leak tokens', async () => {
+    const h = await createTestHost();
+    const secret = 'glpat-super-secret-token';
+    h.git.lsRemoteHeadsError = new Error(`fatal: unable to access origin (Bearer ${secret})`);
+    await expect(h.service.refreshProjectBranches(h.project.id)).rejects.toMatchObject({
+      code: 'branch_refresh_failed',
+      message: expect.stringContaining('刷新远端分支失败'),
+    });
+    const raw = await h.service.refreshProjectBranches(h.project.id).catch((error) => error);
+    expect(raw.message).not.toContain(secret);
+    expect(raw.message).toContain('Bearer ***');
+    expect(h.service.getSnapshot().projects.find((p) => p.id === h.project.id).branches).toEqual(['main', 'feature/x']);
+  });
+
+  it('refreshProjectBranches does not resurrect a project removed while ls-remote is in flight', async () => {
+    const h = await createTestHost();
+    let release;
+    const gate = new Promise((resolve) => {
+      release = resolve;
+    });
+    const original = h.git.lsRemoteHeads.bind(h.git);
+    let calls = 0;
+    h.git.lsRemoteHeads = async (...args) => {
+      calls += 1;
+      await gate;
+      return original(...args);
+    };
+
+    const pending = h.service.refreshProjectBranches(h.project.id);
+    await waitUntil(() => calls === 1);
+    await h.service.removeProject(h.project.id);
+    release();
+    await expect(pending).rejects.toMatchObject({ code: 'not_found' });
+    expect(h.service.getSnapshot().projects.some((project) => project.id === h.project.id)).toBe(false);
   });
 
   it('importRequirement: workItemId or URL, duplicate / invalid handling, loadMyRequirements alreadyImported', async () => {

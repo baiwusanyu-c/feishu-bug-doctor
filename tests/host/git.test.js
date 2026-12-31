@@ -193,6 +193,18 @@ describe('GitOps probe', () => {
     expect(await git.remoteBranchExists(repoDir, 'missing')).toBe(false);
     expect(await git.defaultBranchOf(repoDir)).toBe('develop');
   });
+
+  it('lsRemoteHeads lists every head for the branch-refresh path, trimming ref names', async () => {
+    const repoDir = await makeTempDir('fbd-git-');
+    const { exec } = createExec([
+      {
+        match: 'ls-remote --heads origin',
+        stdout: 'aaa\trefs/heads/main\nbbb\trefs/heads/dev-v2.8 \nccc\trefs/heads/feature/x\n',
+      },
+    ]);
+    const git = new GitOps({ execFileImpl: exec });
+    expect(await git.lsRemoteHeads(repoDir)).toEqual(['main', 'dev-v2.8', 'feature/x']);
+  });
 });
 
 describe('GitOps worktrees (fake exec, never shells out)', () => {

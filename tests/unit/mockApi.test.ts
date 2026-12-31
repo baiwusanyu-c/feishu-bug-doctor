@@ -164,6 +164,12 @@ describe('MockBugDoctorApi (the stateful contract used by Storybook/Playwright)'
     expect(api.branchRefreshCount).toBe(1);
     expect(api.getCurrentSnapshot().projects.find((p) => p.id === DEMO_PROJECT_ID)?.branches).toContain('dev-v2.8');
     await expect(api.refreshProjectBranches('missing')).rejects.toMatchObject({ code: 'not_found' });
+
+    // Only the demo project's remote fixture gains dev-v2.8; other projects just refresh metadata.
+    const other = await api.refreshProjectBranches('proj-data');
+    expect(other.branches).toEqual(['main', 'feature/report-filter']);
+    expect(other.branchesSyncedAt).toBeTruthy();
+    expect(api.branchRefreshCount).toBe(2);
   });
 
   it('imports demands from URL or ID and rejects duplicates / bad input', async () => {

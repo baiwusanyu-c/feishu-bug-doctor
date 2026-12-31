@@ -70,12 +70,52 @@ test.describe('P5 · 运行历史', () => {
     await expect(page.getByRole('heading', { name: '运行历史', level: 1 })).toBeVisible();
     const row = page.getByTestId('run-row-712374811@2026-12-23');
     await expect(row).toContainText('已解绑');
+
+    const reqFilter = page.getByRole('combobox', { name: '按需求筛选运行历史' });
+    await reqFilter.click();
+    const unboundOption = page.getByRole('option', { name: '需求 数据面板二期需求 · 已解绑' });
+    await expect(unboundOption).toBeVisible();
+    await unboundOption.click();
+    await expect(page.locator('tbody tr')).toHaveCount(4);
+    await reqFilter.click();
+    await page.getByRole('option', { name: '需求 全部' }).click();
+    await expect(page.locator('tbody tr')).toHaveCount(5);
+
     await page.getByTestId('open-run-712374811@2026-12-23').click();
 
     await expect(page.getByRole('heading', { name: '缺陷工作台', level: 1 })).toBeVisible();
     await expect(page.getByTestId('unbound-requirement-banner')).toBeVisible();
     await expect(page.getByTestId('bug-row-7897944646')).toBeVisible();
     await expect(page.getByTestId('go-accept-7897944646')).toHaveCount(0);
+
+    // The requirement picker lists the historical requirement and can switch to a bound one.
+    const picker = page.getByTestId('requirement-picker').getByRole('combobox');
+    await picker.click();
+    await expect(page.getByRole('option', { name: '需求 #712374811 · 数据面板二期需求 · 已解绑' })).toBeVisible();
+    await page.getByRole('option', { name: '需求 #712374900 · 移动端适配专项' }).click();
+    await expect(page.getByTestId('unbound-requirement-banner')).toHaveCount(0);
+    await expect(page.getByRole('radio', { name: /待修复/ })).toBeVisible();
+
+    await picker.click();
+    await page.getByRole('option', { name: '需求 #712374811 · 数据面板二期需求 · 已解绑' }).click();
+    await expect(page.getByTestId('unbound-requirement-banner')).toBeVisible();
+    await expect(page.getByRole('radio', { name: /待修复/ })).toHaveCount(0);
+
+    // Fixing rows stay visible but lose their abort action; the drawer is read-only.
+    await page.getByRole('radio', { name: /修复中/ }).click();
+    await expect(page.getByTestId('bug-row-7897944820')).toBeVisible();
+    await expect(page.getByTestId('abort-7897944820')).toHaveCount(0);
+    await page.getByTestId('bug-row-7897944820').locator('.fbd-bug-title-btn').click();
+    await expect(page.getByTestId('bug-drawer')).toBeVisible();
+    await expect(page.getByTestId('drawer-unbound-notice')).toBeVisible();
+    await expect(page.getByTestId('drawer-abort')).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('bug-drawer')).toHaveCount(0);
+
+    await page.getByRole('button', { name: /去重新绑定/ }).click();
+    await expect(page.getByRole('heading', { name: '需求与调度', level: 1 })).toBeVisible();
+    await expect(page.getByTestId('requirement-card-712374811')).toHaveCount(0);
+    await expect(page.getByTestId('requirement-card-712374900')).toBeVisible();
   });
 
   test('run-history filter pickers are liquid-glass selects with halo focus, hover feedback and an active state', async ({
