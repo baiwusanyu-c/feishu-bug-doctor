@@ -58,15 +58,24 @@ jobs:
         run: pnpm run format:check
 
   e2e:
-    name: E2E tests
+    name: E2E tests (${{ matrix.shard }}/6)
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    # Release calls this workflow for a tag on the same commit that just pushed main,
-    # so both runs would otherwise drive Playwright at once. Let them queue instead:
-    # software-rendered liquid glass is CPU-heavy on runners, and parallel e2e runs
-    # previously exhausted Playwright's action/expect timeouts.
+    timeout-minutes: 45
+    # The whole suite takes ~14 minutes on a fast runner and ~29 minutes on a slow one
+    # (same commit, software-rendered liquid glass), so one job for all 63 tests leaves the
+    # slowest multi-dialog tests sitting right on the 180s per-test timeout. Shard the suite
+    # and run one worker per shard: every runner then owns a handful of tests and none of
+    # them competes with a second Chromium for CPU. Keep `shard` and the `/6` in the job name
+    # and `--shard` argument in sync (asserted by tests/unit/release-config.test.ts).
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6]
+    # Release calls this workflow for a tag on the same commit that just pushed main, so both
+    # runs would otherwise drive Playwright at once. Queue the matching shard instead of the
+    # whole suite: software-rendered liquid glass is CPU-heavy on runners.
     concurrency:
-      group: feishu-bug-doctor-e2e
+      group: feishu-bug-doctor-e2e-${{ matrix.shard }}
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@v7
@@ -81,7 +90,7 @@ jobs:
       - name: Install Playwright Chromium
         run: pnpm exec playwright install --with-deps chromium
       - name: Run Playwright end-to-end tests
-        run: pnpm run test:e2e
+        run: pnpm run test:e2e -- --shard=${{ matrix.shard }}/6
         env:
           CI: true
           PW_CHANNEL: chromium
@@ -89,7 +98,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: playwright-report
+          name: playwright-report-shard-${{ matrix.shard }}
           path: playwright-report/
           if-no-files-found: ignore
           retention-days: 7

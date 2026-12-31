@@ -1,5 +1,5 @@
 import { expect, test, type Locator } from '@playwright/test';
-import { DEMO_ROUTES, gotoApp } from './helpers';
+import { DEMO_ROUTES, gotoApp, waitForGlassReady } from './helpers';
 
 test.describe('P2 · 需求与调度', () => {
   test('renders requirements, development branches, triggers and status mapping controls', async ({ page }) => {
@@ -187,6 +187,7 @@ test.describe('P2 · 需求与调度', () => {
   test('移出项目 is a red liquid-glass button and the confirm dialog has equal-sized actions', async ({ page }) => {
     await gotoApp(page, DEMO_ROUTES.requirements);
     const removeBtn = page.getByTestId('remove-project-button');
+    await waitForGlassReady(removeBtn);
     const btnInfo = await removeBtn.evaluate((el) => {
       const cs = getComputedStyle(el);
       return {

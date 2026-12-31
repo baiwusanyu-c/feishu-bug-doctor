@@ -1,4 +1,4 @@
-import { expect, type Page } from '@playwright/test';
+import { expect, type Locator, type Page } from '@playwright/test';
 
 export const DEMO_ROUTES = {
   projects: '/#/projects',
@@ -13,6 +13,20 @@ export const DEMO_ROUTES = {
 export async function gotoApp(page: Page, path: string): Promise<void> {
   await page.goto(path, { waitUntil: 'domcontentloaded' });
   await expect(page.getByTestId('bug-doctor-app')).toBeVisible();
+}
+
+/**
+ * The liquid-glass engine marks a host `data-glass-ready` after its first frame. Hydration,
+ * scrolling into view and a busy software renderer can delay that by seconds, so wait for it
+ * before asserting anything that depends on the glass having taken over the host.
+ */
+export async function waitForGlassReady(locator: Locator): Promise<void> {
+  await expect
+    .poll(
+      async () =>
+        await locator.evaluate((el) => el.hasAttribute('data-glass-host') && el.hasAttribute('data-glass-ready')),
+    )
+    .toBe(true);
 }
 
 /** GlassTabs labels contain a count badge, so click by the visible label prefix inside the tab bar. */

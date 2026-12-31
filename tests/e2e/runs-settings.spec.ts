@@ -1,5 +1,5 @@
 import { expect, test, type Locator } from '@playwright/test';
-import { DEMO_ROUTES, gotoApp } from './helpers';
+import { DEMO_ROUTES, gotoApp, waitForGlassReady } from './helpers';
 
 test.describe('P5 · 运行历史', () => {
   test('renders five runs, filters by trigger / requirement / search, and shows the gate failure', async ({ page }) => {
@@ -65,6 +65,7 @@ test.describe('P5 · 运行历史', () => {
     await gotoApp(page, DEMO_ROUTES.runs);
     const triggerFilter = page.getByTestId('trigger-filter');
     const triggerSelect = page.getByRole('combobox', { name: '按触发方式筛选运行历史' });
+    await waitForGlassReady(triggerSelect);
     await triggerSelect.focus();
     await expect
       .poll(async () => await triggerSelect.evaluate((el) => getComputedStyle(el).boxShadow))

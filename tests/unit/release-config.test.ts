@@ -37,8 +37,15 @@ describe('GitHub test workflow', () => {
     expect(runText(testWorkflow.jobs.quality)).toContain('pnpm run typecheck');
     expect(runText(testWorkflow.jobs.quality)).toContain('pnpm run lint');
     expect(runText(testWorkflow.jobs.quality)).toContain('pnpm run format:check');
-    expect(runText(testWorkflow.jobs.e2e)).toContain('pnpm run test:e2e');
+    const e2e = testWorkflow.jobs.e2e;
+    const shards: unknown[] = e2e.strategy?.matrix?.shard ?? [];
+    expect(shards.length).toBeGreaterThan(1);
+    expect(e2e.strategy?.['fail-fast']).toBe(false);
+    expect(runText(e2e)).toContain(`pnpm run test:e2e -- --shard=\${{ matrix.shard }}/${shards.length}`);
+    expect(e2e.name).toContain(`\${{ matrix.shard }}/${shards.length}`);
     expect(runText(testWorkflow.jobs.e2e)).toContain('playwright install --with-deps chromium');
+    const report = stepsOf(e2e).find((step) => step.uses === 'actions/upload-artifact@v7');
+    expect(report?.with?.name).toContain('matrix.shard');
     for (const job of ['unit', 'quality', 'e2e']) {
       const uses = stepsOf(testWorkflow.jobs[job]).map((step) => step.uses ?? '');
       expect(uses).toContain('actions/checkout@v7');

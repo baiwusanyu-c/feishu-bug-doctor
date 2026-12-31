@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { DEMO_ROUTES, gotoApp } from './helpers';
+import { DEMO_ROUTES, gotoApp, waitForGlassReady } from './helpers';
 
 test.describe('P3 / P3b / P4 · 缺陷工作台与验收抽屉', () => {
   test('defaults to waiting acceptance, renders the run summary, group counts and unfixable section', async ({
@@ -273,6 +273,7 @@ test.describe('P3 / P3b / P4 · 缺陷工作台与验收抽屉', () => {
     await gotoApp(page, DEMO_ROUTES.board);
     const picker = page.getByTestId('requirement-picker');
     const select = page.getByRole('combobox', { name: '切换需求' });
+    await waitForGlassReady(select);
     await select.focus();
     await expect
       .poll(async () => await select.evaluate((el) => getComputedStyle(el).boxShadow))

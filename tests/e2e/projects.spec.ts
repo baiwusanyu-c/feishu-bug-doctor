@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { DEMO_ROUTES, gotoApp } from './helpers';
+import { DEMO_ROUTES, gotoApp, waitForGlassReady } from './helpers';
 
 test.describe('P1 · 项目列表', () => {
   test('renders the four seeded projects, summary line and Trellis health', async ({ page }) => {
@@ -154,6 +154,7 @@ test.describe('P1 · 项目列表', () => {
       .toContain('underline');
 
     const add = page.getByTestId('add-project');
+    await waitForGlassReady(add);
     const before = await add.evaluate((el) => {
       const cs = getComputedStyle(el);
       return {

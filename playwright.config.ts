@@ -5,12 +5,16 @@ export default defineConfig({
   fullyParallel: true,
   forbidOnly: Boolean(process.env.CI),
   retries: process.env.CI ? 1 : 0,
-  workers: 2,
   reporter: [['list'], ['html', { open: 'never', outputFolder: 'playwright-report' }]],
-  // Liquid Glass v4 mounts a larger WebGL engine on every page (including the glass tabs and
-  // feedback composer); multi-dialog flows need more headroom than v3 under two workers on Windows.
-  timeout: 180_000,
-  expect: { timeout: 8_000 },
+  // CI runs one worker per shard (6 shards in .github/workflows/test.yml), so the
+  // software-rendered liquid glass engine never competes with a second Chromium for the same
+  // runner's CPU; local runs keep two workers. GitHub-hosted runners vary a lot: the same
+  // commit took 13.6 min on one runner and 28.6 min on another, and the slowest multi-dialog
+  // tests reached 3.1 min, so 180s per test was too tight. Leave headroom for the slow case;
+  // the glass-ready indicator alone took ~5s on an idle local run and exceeded 8s on that runner.
+  workers: process.env.CI ? 1 : 2,
+  timeout: 300_000,
+  expect: { timeout: 20_000 },
   use: {
     baseURL: 'http://127.0.0.1:4173',
     // Chrome's screencast trace occasionally races context teardown on Windows; failure screenshots
